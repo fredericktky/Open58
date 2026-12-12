@@ -287,8 +287,33 @@ public:
     return send_all(_s, resp.data(), resp.size());
   }
 
+  static constexpr size_t kFrameHeadroom = 10;
+
   bool send_text(const std::string &text) { return send_frame(0x1, text.data(), text.size()); }
   bool send_binary(const void *data, size_t len) { return send_frame(0x2, data, len); }
+
+  // Send a binary WebSocket frame in one send() call: `buf` must have kFrameHeadroom writable bytes
+  // ahead of the `len`-byte payload starting at `buf + kFrameHeadroom`.
+  bool send_binary_with_headroom(uint8_t *buf, size_t len) {
+    std::lock_guard<std::mutex> l(_send_m);
+    if (_closed) return false;
+    size_t hlen = 2;
+    if (len >= 126 && len <= 0xFFFFu) hlen = 4;
+    else if (len > 0xFFFFu) hlen = 10;
+    uint8_t *hdr = buf + (kFrameHeadroom - hlen);
+    hdr[0] = 0x82u;  // FIN + binary opcode
+    if (hlen == 2) {
+      hdr[1] = static_cast<uint8_t>(len);
+    } else if (hlen == 4) {
+      hdr[1] = 126;
+      hdr[2] = static_cast<uint8_t>((len >> 8) & 0xFFu);
+      hdr[3] = static_cast<uint8_t>(len & 0xFFu);
+    } else {
+      hdr[1] = 127;
+      for (int i = 0; i < 8; i++) hdr[2 + i] = static_cast<uint8_t>((static_cast<uint64_t>(len) >> ((7 - i) * 8)) & 0xFFu);
+    }
+    return send_all(_s, hdr, hlen + len);
+  }
 
   bool send_frame(uint8_t opcode, const void *data, size_t len) {
     std::lock_guard<std::mutex> l(_send_m);

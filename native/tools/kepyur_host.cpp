@@ -135,13 +135,25 @@ bool serve_static_file(kp::ws::Socket s, const fs::path &site_root, const std::s
   return true;
 }
 
-// Binary frame wire format: 16-byte little-endian header + width*height*4 RGBA pixels.
+#ifdef __AVX2__
+constexpr const char *kBuildArch = "AVX2+FMA";
+#else
+constexpr const char *kBuildArch = "SSE2";
+#endif
+
+// Binary frame wire format: 16-byte little-endian header + width*height*4 RGBX pixels (rendered opaque on canvas).
 //   [0..3]  magic 0x5246504B ('K','P','F','R')
 //   [4..5]  uint16 width
 //   [6..7]  uint16 height
 //   [8..15] int64  timestamp_ms
+// Each packet reserves kWsHeadroom bytes ahead of the KPFR header so send_binary_with_headroom() transmits
+// the WebSocket header + payload in one send() call with no extra copy.
+constexpr size_t kWsHeadroom = kp::ws::Connection::kFrameHeadroom;
+constexpr size_t kKpfrHeader = 16;
+
 struct FramePacket {
   std::vector<uint8_t> bytes;
+  size_t payload_len = 0;
   int width = 0, height = 0;
 };
 
@@ -200,32 +212,40 @@ private:
     _conn.send_text(j);
   }
 
-  // Called on Radio's decoder thread: assemble strips, copy into latest-frame slot (never blocks on I/O).
+  // Called on Radio's decoder thread: copy directly into _staging (no lock held, no alpha fixup pass), then
+  // O(1) buffer swap into _pending so neither the decoder nor the WebSocket sender copies the frame twice.
   void on_frame(const kp::Frame &f) {
     if (_stop || g_stop) return;
+    if (f.width <= 0 || f.height <= 0) return;
+    const int y0 = std::max(0, f.y0);
+    const int y1 = std::min(f.height, f.y1);
+    if (y1 <= y0) return;
+
     const size_t rowb = static_cast<size_t>(f.width) * 4;
     const size_t pic_bytes = rowb * static_cast<size_t>(f.height);
-    if (_assemble.size() != pic_bytes) _assemble.resize(pic_bytes);
-    const auto *src = reinterpret_cast<const uint32_t *>(f.data + static_cast<size_t>(f.y0) * rowb);
-    auto *dst = reinterpret_cast<uint32_t *>(_assemble.data() + static_cast<size_t>(f.y0) * rowb);
-    const size_t n_px = static_cast<size_t>(f.y1 - f.y0) * static_cast<size_t>(f.width);
-    for (size_t i = 0; i < n_px; i++) dst[i] = src[i] | 0xff000000u;  // RGBX -> opaque RGBA
-    if (f.y1 < f.height) return;
+    const size_t payload_len = kKpfrHeader + pic_bytes;
+    const size_t total = kWsHeadroom + payload_len;
+    if (_staging.bytes.size() != total) _staging.bytes.resize(total);
+    uint8_t *pixels = _staging.bytes.data() + kWsHeadroom + kKpfrHeader;
+    std::memcpy(pixels + static_cast<size_t>(y0) * rowb, f.data + static_cast<size_t>(y0) * rowb,
+                static_cast<size_t>(y1 - y0) * rowb);
+    if (y1 < f.height) return;
 
     const int64_t ts = epoch_ms();
-    std::lock_guard<std::mutex> l(_fm);
-    if (_has_pending) _skipped++;
-    _pending.width = f.width;
-    _pending.height = f.height;
-    _pending.bytes.resize(16 + pic_bytes);
-    uint8_t *h = _pending.bytes.data();
+    uint8_t *h = _staging.bytes.data() + kWsHeadroom;
     h[0] = 'K'; h[1] = 'P'; h[2] = 'F'; h[3] = 'R';
     h[4] = static_cast<uint8_t>(f.width & 0xFF);
     h[5] = static_cast<uint8_t>((f.width >> 8) & 0xFF);
     h[6] = static_cast<uint8_t>(f.height & 0xFF);
     h[7] = static_cast<uint8_t>((f.height >> 8) & 0xFF);
     for (int i = 0; i < 8; i++) h[8 + i] = static_cast<uint8_t>((static_cast<uint64_t>(ts) >> (i * 8)) & 0xFFu);
-    std::memcpy(h + 16, _assemble.data(), pic_bytes);
+    _staging.payload_len = payload_len;
+    _staging.width = f.width;
+    _staging.height = f.height;
+
+    std::lock_guard<std::mutex> l(_fm);
+    if (_has_pending) _skipped++;
+    std::swap(_pending, _staging);
     _has_pending = true;
     _fcv.notify_one();
   }
@@ -244,7 +264,7 @@ private:
         _has_pending = false;
         _ack_ready = false;
       }
-      if (!_conn.send_binary(pkt.bytes.data(), pkt.bytes.size())) {
+      if (!_conn.send_binary_with_headroom(pkt.bytes.data(), pkt.payload_len)) {
         _stop = true;
         break;
       }
@@ -401,7 +421,7 @@ private:
   std::condition_variable _ccv;
   std::deque<std::string> _cmds;
 
-  std::vector<uint8_t> _assemble;  // decoder thread only
+  FramePacket _staging;  // decoder thread only (swapped O(1) into _pending under _fm)
   std::mutex _fm;
   std::condition_variable _fcv;
   FramePacket _pending;
@@ -456,7 +476,8 @@ void handle_client(kp::ws::Socket s, fs::path site_root, int bound_port) {
 
   if (req.path == "/api/info") {
     kp::ws::send_http_text(s, 200, "OK", "application/json",
-                           "{\"host\":\"kepyur-host\",\"version\":1,\"max_feeds\":4}");
+                           std::string("{\"host\":\"kepyur-host\",\"version\":1,\"max_feeds\":4,\"arch\":\"") +
+                               kBuildArch + "\"}");
     kp::ws::close_socket(s);
     return;
   }
@@ -563,7 +584,7 @@ int main(int argc, char **argv) {
   g_listen_sock = srv;
 
   const std::string url = "http://127.0.0.1:" + std::to_string(port) + "/";
-  std::fprintf(stdout, "kepyur-host listening on %s\n", url.c_str());
+  std::fprintf(stdout, "kepyur-host (%s) listening on %s\n", kBuildArch, url.c_str());
   std::fprintf(stdout, "serving site: %s%s\n", site_root.string().c_str(),
                fs::exists(site_root / "index.html", ec) ? "" : " (WARNING: index.html not found)");
   std::fflush(stdout);

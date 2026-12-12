@@ -20,6 +20,7 @@
   let customMhz = $state('');
   let pilotsOpen = $state(false);
   let busyRefresh = $state(false);
+  let hostArch = $state('');
 
   const tuneFeed = $derived(tuningSlot >= 0 ? feeds.find((f) => f.slot === tuningSlot) ?? null : null);
   const bands = $derived(bandGrid(channels));
@@ -147,6 +148,15 @@
 
   onMount(async () => {
     try {
+      const r = await fetch('./api/info', { cache: 'no-store' });
+      if (r.ok) {
+        const info = await r.json();
+        if (info?.arch) hostArch = info.arch;
+      }
+    } catch (e) {
+      console.warn('kepyur: /api/info unavailable; the build type is not shown', e);
+    }
+    try {
       const r = await fetch('./api/channels', { cache: 'no-store' });
       if (r.ok) channels = await r.json();
     } catch {}
@@ -166,7 +176,7 @@
     <header class="topbar">
       <div class="brand">
         <span class="logo">Kepyur</span>
-        <span class="host-pill">HOST · {feeds.length}/{MAX_FEEDS}</span>
+        <span class="host-pill">HOST{hostArch ? ` · ${hostArch}` : ''} · {feeds.length}/{MAX_FEEDS}</span>
       </div>
 
       <div class="controls">
