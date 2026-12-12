@@ -160,6 +160,8 @@ void Radio::open(int fd, int bus, std::string port) {
 }
 
 void Radio::start_stream() {
+  KP_LOGI("radio: stream start at %.0f MS/s (rate_sel %d)", wsdr::Receiver::rate_of(_rx->settings().rate_sel) / 1e6,
+          _rx->settings().rate_sel);
   _rx->start([this](const uint8_t *b, size_t n, const wsdr::BankMeta &m) {
     // Banks wifi-sdr dropped just before this one (the host collected them too late: BankMeta::gap) go on as zeros,
     // so the decoders stay in step with the signal. More than kGapFill in a row (51 ms at 40 MS/s) are left out, as
@@ -284,6 +286,8 @@ void Radio::tune(double hz, int rate_sel, Kind kind) {
                   : _mode == Mode::Watch ? _again.gain() : AnalogGain::kHigh;
     _gain_now = s.agc ? -1 : s.gain_db;
   }
+  KP_LOGD("radio: tune %.0f MHz at %.0f MS/s (%s)", hz / 1e6, wsdr::Receiver::rate_of(rate_sel) / 1e6,
+          kind == Kind::Hdz ? "HDZero" : "analog");  // (debug: a scan tunes many times a second)
   _rx->set(s);
   std::lock_guard<std::mutex> l(_m);
   _req_hz = hz;

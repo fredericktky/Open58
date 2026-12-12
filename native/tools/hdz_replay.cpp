@@ -35,6 +35,10 @@
 #include <random>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 #include "band.h"
 #include "blocks.h"
@@ -235,6 +239,9 @@ int bench(const Args &a) {
 }  // namespace
 
 int main(int argc, char **argv) {
+#ifdef _WIN32
+  _setmode(_fileno(stdout), _O_BINARY);  // --frames: raw pictures, never text-mode newlines
+#endif
   if (argc >= 2 && argv[1][0] != '-') {
     Args a;
     a.rec = argv[1];
