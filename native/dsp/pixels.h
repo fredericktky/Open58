@@ -27,9 +27,10 @@ inline v4u grey_px(v4f y) {
 inline v4u yuv_px(v4f y, v4f u, v4f v) { return rgb_px(y + 1.140f * v, y - 0.395f * u - 0.581f * v, y + 2.032f * u); }
 
 // The first cnt of a vector's four lanes to dst.
+// (__builtin_memcpy bypasses Android NDK _FORTIFY_SOURCE=2 checked memcpy so hot pixel loops stay vectorised.)
 template <typename V, typename T> inline void store_lanes(T *dst, const V &v, int cnt) {
-  if (cnt == 4) std::memcpy(dst, &v, sizeof v);
-  else std::memcpy(dst, &v, cnt * sizeof(T));
+  if (cnt == 4) __builtin_memcpy(dst, &v, sizeof v);
+  else __builtin_memcpy(dst, &v, static_cast<size_t>(cnt) * sizeof(T));
 }
 
 }  // namespace kp

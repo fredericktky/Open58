@@ -66,7 +66,7 @@ private:
   const FilterColour &_filter;
   double _a0 = 0, _aw = 0;  // the picture's start after the line's, and its width, in samples
   bool _pal = false;
-  std::vector<double> _px_off;  // pixel x is _px_off[x] samples into the line's picture
+  std::vector<float> _px_off;  // pixel x is _px_off[x] samples into the line's picture
   std::vector<float> _prev_u, _prev_v;  // PAL-D: the previous line's U/V
   // size_by_brightness: where a stretch's samples of brightness lie after its first pixel's, and what the colour
   // of the line in hand is to be multiplied by: an entry for every four pixels (a stretch's are all alike)

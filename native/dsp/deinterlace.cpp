@@ -39,10 +39,10 @@ void Deinterlacer::smooth(const uint8_t *f, bool upper, int W, int A, uint8_t *o
   _dir.resize(W);
   const auto blend = [](const uint8_t *a, const uint8_t *b, uint8_t *dst) {  // per byte (a + b + 1) / 2
     uint32_t x, y;
-    std::memcpy(&x, a, 4);
-    std::memcpy(&y, b, 4);
+    __builtin_memcpy(&x, a, 4);
+    __builtin_memcpy(&y, b, 4);
     const uint32_t z = (x | y) - (((x ^ y) >> 1) & 0x7f7f7f7fu);
-    std::memcpy(dst, &z, 4);
+    __builtin_memcpy(dst, &z, 4);
   };
   for (int line = y0 + ((y0 & 1) == own); line < y1; line += 2) {
     // the frame line between field rows rp (above it) and rq (below it); at the frame's edge, one row twice

@@ -18,10 +18,10 @@ namespace {
 
 inline v4f ld(const float *p) {
   v4f v;
-  std::memcpy(&v, p, sizeof v);
+  __builtin_memcpy(&v, p, sizeof v);
   return v;
 }
-inline void st(float *p, v4f v) { std::memcpy(p, &v, sizeof v); }
+inline void st(float *p, v4f v) { __builtin_memcpy(p, &v, sizeof v); }
 inline v4f all(float x) { return v4f{x, x, x, x}; }
 inline v4f vmin(v4f a, v4f b) { return a < b ? a : b; }
 inline v4f vmax(v4f a, v4f b) { return a > b ? a : b; }

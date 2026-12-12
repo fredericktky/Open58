@@ -16,7 +16,15 @@ PictureFilters::PictureFilters(double fs, bool colour) : _fs(fs), _colour(colour
 
 void PictureFilters::set_std(const VideoStd &s) {
   const double a = 2 * M_PI * s.fsc / _fs;
-  _lo_step = cf(static_cast<float>(std::cos(a)), static_cast<float>(std::sin(a)));
+  _osc_r.resize(kOscTab);
+  _osc_i.resize(kOscTab);
+  for (size_t i = 0; i < kOscTab; i++) {
+    const double ph = a * static_cast<double>(i);
+    _osc_r[i] = static_cast<float>(std::cos(ph));
+    _osc_i[i] = static_cast<float>(std::sin(ph));
+  }
+  const double phN = a * static_cast<double>(kOscTab);
+  _lo_stepN = cf(static_cast<float>(std::cos(phN)), static_cast<float>(std::sin(phN)));
   _luma_notch.notch(s.fsc, _fs, 1.5);  // the subcarrier out of the picture (also the B/W herringbone)
 }
 
@@ -54,14 +62,15 @@ struct NotchState {
   std::complex<float> osc;
 };
 
-struct NotchIn {  // a run of samples
+struct NotchIn {  // a run of <= PictureFilters::kOscTab samples
   const float *x;
   float *lr;                // where they go: brightness ...
   std::complex<float> *cr;  // ... and colour
   float *sync;              // ... and the sync path
   size_t n;
-  size_t renorm;            // the sample at which the oscillator is brought back to length 1 (none: >= n)
-  std::complex<float> step;
+  const float *osc_r;       // precomputed cos(k * w_sc)
+  const float *osc_i;       // precomputed sin(k * w_sc)
+  std::complex<float> stepN;
 };
 
 // Lanes [from, to) of a section's state as they were in `was`.
@@ -74,24 +83,34 @@ inline void put_back(Biquad4 &q, const Biquad4 &was, int from, int to) {
 
 template <bool kCol> void notch_run(NotchState &st, const NotchIn &r) {
   using cf = std::complex<float>;
-  Biquad4 a = st.a, b = st.b;
-  cf osc = st.osc;
-  const cf step = r.step;
   const size_t n = r.n;
+  if (n == 0) return;
+  // Pre-mix chroma into contiguous 4-float inputs outside the biquad feedback loop: no per-sample oscillator
+  // serial chain, no renormalization branch inside the hot loop, and the pre-pass vectorises cleanly.
+  alignas(16) v4f pre[PictureFilters::kOscTab];
+  if constexpr (kCol) {
+    const float pr = st.osc.real(), pi = st.osc.imag();
+    const float *__restrict x = r.x;
+    const float *__restrict tr = r.osc_r;
+    const float *__restrict ti = r.osc_i;
+    for (size_t t = 0; t < n; t++) {
+      const float v = x[t];
+      const float cr = pr * tr[t] - pi * ti[t];
+      const float ci = pr * ti[t] + pi * tr[t];
+      pre[t] = v4f{v, v * cr, -v * ci, 0.f};
+    }
+    st.osc *= (n == PictureFilters::kOscTab) ? r.stepN : cf(tr[n], ti[n]);
+    st.osc /= std::abs(st.osc);
+  }
+  Biquad4 a = st.a, b = st.b;
   v4f ya_was{}, yb_was{};  // the two vectors' outputs of the step before
   // One step, t = 0 .. n + 1. A: the first sections have a sample (t); B: the second have one (t - 1); N: the
   // notch has one (t - 2).
   const auto one = [&](size_t t, bool A, bool B, bool N) __attribute__((always_inline)) {
     v4f in{};
     if (A) {
-      const float x = r.x[t];
-      cf c{};
-      if (kCol) {
-        c = x * std::conj(osc);
-        osc *= step;
-        if (t == r.renorm) osc /= std::abs(osc);
-      }
-      in = v4f{x, c.real(), c.imag(), 0.f};
+      if constexpr (kCol) in = pre[t];
+      else in = v4f{r.x[t], 0.f, 0.f, 0.f};
     }
     if (N) in[3] = yb_was[0];
     const Biquad4 a_was = a;
@@ -103,7 +122,10 @@ template <bool kCol> void notch_run(NotchState &st, const NotchIn &r) {
       v4f xb = ya_was;
       xb[3] = r.x[t - 1];  // (the sync path's low-pass takes the sample itself)
       const v4f yb = b.run(xb);
-      if (kCol) r.cr[t - 1] = cf(yb[1], yb[2]);
+      if constexpr (kCol) {
+        float pair[2] = {yb[1], yb[2]};
+        __builtin_memcpy(r.cr + t - 1, pair, sizeof pair);
+      }
       r.sync[t - 1] = yb[3];
       yb_was = yb;
     }
@@ -124,7 +146,6 @@ template <bool kCol> void notch_run(NotchState &st, const NotchIn &r) {
   for (; t < n + 2; t++) edge(t);
   st.a = a;
   st.b = b;
-  st.osc = osc;
 }
 
 }  // namespace
@@ -149,17 +170,18 @@ void PictureFilters::run(SampleRings &R, const float *d, size_t cnt, float *sync
   const bool col = _colour;
   const size_t mask = R.mask;
   NotchIn in{};
-  in.step = _lo_step;
+  in.osc_r = _osc_r.data();
+  in.osc_i = _osc_i.data();
+  in.stepN = _lo_stepN;
   uint64_t idx = R.w;
   while (cnt > 0) {
     const size_t at = idx & mask;
-    const size_t n = std::min(cnt, mask + 1 - at);
+    const size_t n = std::min({cnt, mask + 1 - at, kOscTab});
     in.x = d;
     in.lr = R.luma.data() + at;
     in.cr = R.chroma.data() + at;
     in.sync = sync;
     in.n = n;
-    in.renorm = static_cast<size_t>((4096 - (idx & 4095)) & 4095);
     if (col) notch_run<true>(st, in);
     else notch_run<false>(st, in);
     d += n;

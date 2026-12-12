@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 #include "biquad.h"
 #include "burst_lock.h"
@@ -20,6 +21,9 @@ namespace kp {
 
 class PictureFilters {
 public:
+  // The colour oscillator's table: run() goes through the samples in runs of at most this many (any size works;
+  // the decoder's pieces, Decoder::kPiece, are as long, so that a piece is one run)
+  static constexpr size_t kOscTab = 512;
   PictureFilters(double fs, bool colour);
   void set_std(const VideoStd &s);
   // The next cnt samples into the rings (R.w moves on by cnt), and the sync path's low-pass of each (1 MHz, ahead
@@ -42,7 +46,8 @@ private:
   Biquad _lp_sync;                          // the sync path: 1 MHz
   Biquad _lp_luma, _lp_luma2, _luma_notch;  // brightness
   Biquad _cl_r1, _cl_r2, _cl_i1, _cl_i2;    // colour
-  std::complex<float> _lo{1, 0}, _lo_step{1, 0};
+  std::complex<float> _lo{1, 0}, _lo_stepN{1, 0};  // the oscillator, and its step over kOscTab samples
+  std::vector<float> _osc_r, _osc_i;        // the oscillator's step to the power k, k in [0, kOscTab)
 };
 
 }  // namespace kp

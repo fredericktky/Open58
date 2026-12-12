@@ -27,7 +27,7 @@ void LineDrawer::set_std(const VideoStd &s) {
   _calm_v.assign(cells, 0.f);
   _calm_k = -2;
   _px_off.resize(_w + kPad);
-  for (int x = 0; x < _w + kPad; x++) _px_off[x] = _aw * x / _w;
+  for (int x = 0; x < _w + kPad; x++) _px_off[x] = static_cast<float>(_aw * x / _w);
   constexpr int kStretch = FilterColour::kStretch;
   static_assert(kStretch % 4 == 0);
   _sized.assign(static_cast<size_t>(_w / 4 + kStretch / 4 + 1), 1.f);
@@ -36,26 +36,44 @@ void LineDrawer::set_std(const VideoStd &s) {
 }
 
 // Without colour: each pixel the luma between the two samples either side, then to bytes. The interpolation and
-// the conversion go four pixels at a time as vectors; the samples are fetched one by one (there is no gather).
+// the conversion go four pixels at a time as vectors; per-line origin reduces positions to float + int offsets,
+// with a flat (no-mask) fast path when the line does not straddle the ring's wrap point.
 void LineDrawer::draw_grey(uint32_t *row, const SampleRings &R, double base, float yscale, int x0, int x1,
                            const DrawParams &p) {
-  const double *xo = _px_off.data();
-  const float *lr = R.luma.data();
+  if (x1 <= x0) return;
+  const float *__restrict xo = _px_off.data();
+  const float *__restrict lr = R.luma.data();
   const size_t mask = R.mask;
   const float sg = p.sign, sb = p.sign * p.blank;
-  // pixels x .. x + 3; the last four may reach past x1: the first cnt are stored
-  for (int x = x0; x < x1; x += 4) {
-    const int cnt = std::min(4, x1 - x);
-    v4f a, b, f;
-    for (int q = 0; q < 4; q++) {
-      const double p = base + xo[x + q];
-      const int64_t i0 = static_cast<int64_t>(p);
-      f[q] = static_cast<float>(p - i0);
-      a[q] = lr[i0 & mask];
-      b[q] = lr[(i0 + 1) & mask];
+  const int64_t i_lo = static_cast<int64_t>(std::floor(base + xo[x0])) - 1;
+  const float f_lo = static_cast<float>(base - static_cast<double>(i_lo));
+  const int max_rel = static_cast<int>(f_lo + xo[std::min(x1 + 2, _w + kPad - 1)]) + 1;
+  const size_t l_start = static_cast<size_t>(i_lo) & mask;
+  const bool flat = i_lo >= 0 && l_start + static_cast<size_t>(max_rel) <= mask;
+  const auto run = [&](auto read_luma) __attribute__((always_inline)) {
+    for (int x = x0; x < x1; x += 4) {
+      const int cnt = std::min(4, x1 - x);
+      v4f a, b, f;
+      for (int q = 0; q < 4; q++) {
+        const float pos = f_lo + xo[x + q];
+        const int idx = static_cast<int>(pos);
+        f[q] = pos - static_cast<float>(idx);
+        float la, lb;  // clang cannot bind a reference to a vector lane
+        read_luma(idx, la, lb);
+        a[q] = la, b[q] = lb;
+      }
+      const v4u px = grey_px(sg * (a + (b - a) * f - sb) * yscale);
+      store_lanes(row + x, px, cnt);
     }
-    const v4u px = grey_px(sg * (a + (b - a) * f - sb) * yscale);
-    store_lanes(row + x, px, cnt);
+  };
+  if (flat) {
+    const float *__restrict lp = lr + l_start;
+    run([&](int idx, float &a, float &b) __attribute__((always_inline)) { a = lp[idx], b = lp[idx + 1]; });
+  } else {
+    run([&](int idx, float &a, float &b) __attribute__((always_inline)) {
+      const size_t i0 = static_cast<size_t>(i_lo + idx);
+      a = lr[i0 & mask], b = lr[(i0 + 1) & mask];
+    });
   }
 }
 
@@ -63,41 +81,62 @@ void LineDrawer::draw_grey(uint32_t *row, const SampleRings &R, double base, flo
 // channel filter: sized for its stretch of the line too), PAL-D averaged with the line before, and converted to RGB.
 void LineDrawer::draw_colour(uint32_t *row, const SampleRings &R, double base, float yscale, std::complex<float> rot,
                              float k_uv, const float *sized, bool pal_v, int x0, int x1, const DrawParams &p) {
+  if (x1 <= x0) return;
   using cf = std::complex<float>;
-  const double cdel = p.cdel;
+  const double cbase = base + p.cdel;
   const bool pal = _pal;
-  const double *xo = _px_off.data();
-  const float *lr = R.luma.data();
-  const cf *chr = R.chroma.data();
+  const float *__restrict xo = _px_off.data();
+  const float *__restrict lr = R.luma.data();
+  const cf *__restrict chr = R.chroma.data();
   const size_t mask = R.mask;
-  float *pu = _prev_u.data(), *pv = _prev_v.data();
+  float *__restrict pu = _prev_u.data(), *__restrict pv = _prev_v.data();
   const float sg = p.sign, sb = p.sign * p.blank, rr = rot.real(), ri = rot.imag();
+  const int64_t i_lo = static_cast<int64_t>(std::floor(base + xo[x0])) - 1;
+  const int64_t j_lo = static_cast<int64_t>(std::floor(cbase + xo[x0])) - 1;
+  const float f_lo = static_cast<float>(base - static_cast<double>(i_lo));
+  const float fc_lo = static_cast<float>(cbase - static_cast<double>(j_lo));
+  const int last_x = std::min(x1 + 2, _w + kPad - 1);
+  const int max_l = static_cast<int>(f_lo + xo[last_x]) + 1;
+  const int max_c = static_cast<int>(fc_lo + xo[last_x]) + 1;
+  const size_t l_start = static_cast<size_t>(i_lo) & mask;
+  const size_t c_start = static_cast<size_t>(j_lo) & mask;
+  const bool flat = i_lo >= 0 && j_lo >= 0 && l_start + static_cast<size_t>(max_l) <= mask &&
+                    c_start + static_cast<size_t>(max_c) <= mask;
   // PAL-D keeps each pixel's U/V for the next line, all four of a group at a time: what the last group puts
   // past x1 is not this line's, and the entries there are put back afterwards.
   float after_u[kPad], after_v[kPad];
   if (pal) {
-    std::memcpy(after_u, pu + x1, sizeof after_u);
-    std::memcpy(after_v, pv + x1, sizeof after_v);
+    __builtin_memcpy(after_u, pu + x1, sizeof after_u);
+    __builtin_memcpy(after_v, pv + x1, sizeof after_v);
   }
-  // pixels x .. x + 3; the last four may reach past x1: the first cnt are stored. The loop is compiled once with
-  // the sizes and once without (null), so that the one without is the loop it was: as fast (one loop with the
-  // question asked inside it was 3 % slower with clang), and the same arithmetic (fast-math folds a k_uv that does
-  // not change along the line into the turn, which one loop for both cannot: the phone's pictures came out other
-  // in the last bits).
-  const auto pixels = [&](const float *const sized) __attribute__((always_inline)) {
+  const auto pixels = [&](const float *const sz, bool is_flat) __attribute__((always_inline)) {
+    const float *__restrict lp = lr + l_start;
+    const cf *__restrict cp = chr + c_start;
     for (int x = x0; x < x1; x += 4) {
       const int cnt = std::min(4, x1 - x);
       v4f a, b, f, c0r, c0i, c1r, c1i, fc;
       for (int q = 0; q < 4; q++) {
-        const double at = base + xo[x + q];
-        const int64_t i0 = static_cast<int64_t>(at);
-        f[q] = static_cast<float>(at - i0);
-        a[q] = lr[i0 & mask];
-        b[q] = lr[(i0 + 1) & mask];
-        const double pc = at + cdel;
-        const int64_t j0 = static_cast<int64_t>(pc);
-        fc[q] = static_cast<float>(pc - j0);
-        const cf c0 = chr[j0 & mask], c1 = chr[(j0 + 1) & mask];
+        const float xq = xo[x + q];
+        const float pos = f_lo + xq;
+        const int idx = static_cast<int>(pos);
+        f[q] = pos - static_cast<float>(idx);
+        const float cpos = fc_lo + xq;
+        const int jdx = static_cast<int>(cpos);
+        fc[q] = cpos - static_cast<float>(jdx);
+        cf c0, c1;
+        if (is_flat) {
+          a[q] = lp[idx];
+          b[q] = lp[idx + 1];
+          c0 = cp[jdx];
+          c1 = cp[jdx + 1];
+        } else {
+          const size_t i0 = static_cast<size_t>(i_lo + idx);
+          a[q] = lr[i0 & mask];
+          b[q] = lr[(i0 + 1) & mask];
+          const size_t j0 = static_cast<size_t>(j_lo + jdx);
+          c0 = chr[j0 & mask];
+          c1 = chr[(j0 + 1) & mask];
+        }
         c0r[q] = c0.real();
         c0i[q] = c0.imag();
         c1r[q] = c1.real();
@@ -105,15 +144,15 @@ void LineDrawer::draw_colour(uint32_t *row, const SampleRings &R, double base, f
       }
       const v4f y = sg * (a + (b - a) * f - sb) * yscale;
       const v4f cre = c0r + (c1r - c0r) * fc, cim = c0i + (c1i - c0i) * fc;
-      const float k = sized ? k_uv * sized[x / 4] : k_uv;
+      const float k = sz ? k_uv * sz[x / 4] : k_uv;
       v4f u = -((cre * rr - cim * ri) * k), v = -((cre * ri + cim * rr) * k);
       if (pal) {
         if (pal_v) v = -v;
         v4f lu, lv;  // the line before
-        std::memcpy(&lu, pu + x, sizeof lu);
-        std::memcpy(&lv, pv + x, sizeof lv);
-        std::memcpy(pu + x, &u, sizeof u);
-        std::memcpy(pv + x, &v, sizeof v);
+        __builtin_memcpy(&lu, pu + x, sizeof lu);
+        __builtin_memcpy(&lv, pv + x, sizeof lv);
+        __builtin_memcpy(pu + x, &u, sizeof u);
+        __builtin_memcpy(pv + x, &v, sizeof v);
         u = 0.5f * (u + lu);
         v = 0.5f * (v + lv);
       }
@@ -121,11 +160,16 @@ void LineDrawer::draw_colour(uint32_t *row, const SampleRings &R, double base, f
       store_lanes(row + x, px, cnt);
     }
   };
-  if (sized) pixels(sized);
-  else pixels(nullptr);
+  if (flat) {
+    if (sized) pixels(sized, true);
+    else pixels(nullptr, true);
+  } else {
+    if (sized) pixels(sized, false);
+    else pixels(nullptr, false);
+  }
   if (pal) {
-    std::memcpy(pu + x1, after_u, sizeof after_u);
-    std::memcpy(pv + x1, after_v, sizeof after_v);
+    __builtin_memcpy(pu + x1, after_u, sizeof after_u);
+    __builtin_memcpy(pv + x1, after_v, sizeof after_v);
   }
 }
 
@@ -140,9 +184,9 @@ void LineDrawer::draw_colour_calm(uint32_t *row, const SampleRings &R, double ba
                                   float k_uv, const float *sized, Calm calm, int x0, int x1, const DrawParams &p) {
   using cf = std::complex<float>;
   if (x1 <= x0) return;
-  const double *xo = _px_off.data();
-  const float *lr = R.luma.data();
-  const cf *chr = R.chroma.data();
+  const float *__restrict xo = _px_off.data();
+  const float *__restrict lr = R.luma.data();
+  const cf *__restrict chr = R.chroma.data();
   const size_t mask = R.mask;
   const float rr = rot.real() * k_uv, ri = rot.imag() * k_uv;
   // the cells the pixels [x0, x1) lie in, [g0, g1]; this line's U and V summed from g0 up to each
@@ -152,7 +196,7 @@ void LineDrawer::draw_colour_calm(uint32_t *row, const SampleRings &R, double ba
   for (int g = g0; g <= g1; g++) {
     su[g - g0] = au;
     sv[g - g0] = av;
-    const double pc = base + xo[g * kCalmStep + kCalmStep / 2] + p.cdel;
+    const double pc = base + static_cast<double>(xo[g * kCalmStep + kCalmStep / 2]) + p.cdel;
     const int64_t j0 = static_cast<int64_t>(pc);
     const float fc = static_cast<float>(pc - j0);
     const cf c0 = chr[j0 & mask], c = c0 + (chr[(j0 + 1) & mask] - c0) * fc;
@@ -182,23 +226,39 @@ void LineDrawer::draw_colour_calm(uint32_t *row, const SampleRings &R, double ba
     dv = sv;
   }
   const float sg = p.sign, sb = p.sign * p.blank;
-  for (int x = x0; x < x1; x += 4) {
-    const int cnt = std::min(4, x1 - x);
-    v4f a, b, f, u, v;
-    for (int q = 0; q < 4; q++) {
-      const double at = base + xo[x + q];
-      const int64_t i0 = static_cast<int64_t>(at);
-      f[q] = static_cast<float>(at - i0);
-      a[q] = lr[i0 & mask];
-      b[q] = lr[(i0 + 1) & mask];
-      const int g = std::min((x + q) / kCalmStep, g1) - g0;
-      u[q] = du[g];
-      v[q] = dv[g];
+  const int64_t i_lo = static_cast<int64_t>(std::floor(base + xo[x0])) - 1;
+  const float f_lo = static_cast<float>(base - static_cast<double>(i_lo));
+  const int max_rel = static_cast<int>(f_lo + xo[std::min(x1 + 2, _w + kPad - 1)]) + 1;
+  const size_t l_start = static_cast<size_t>(i_lo) & mask;
+  const bool flat = i_lo >= 0 && l_start + static_cast<size_t>(max_rel) <= mask;
+  const auto draw = [&](bool is_flat) __attribute__((always_inline)) {
+    const float *__restrict lp = lr + l_start;
+    for (int x = x0; x < x1; x += 4) {
+      const int cnt = std::min(4, x1 - x);
+      v4f a, b, f, u, v;
+      for (int q = 0; q < 4; q++) {
+        const float pos = f_lo + xo[x + q];
+        const int idx = static_cast<int>(pos);
+        f[q] = pos - static_cast<float>(idx);
+        if (is_flat) {
+          a[q] = lp[idx];
+          b[q] = lp[idx + 1];
+        } else {
+          const size_t i0 = static_cast<size_t>(i_lo + idx);
+          a[q] = lr[i0 & mask];
+          b[q] = lr[(i0 + 1) & mask];
+        }
+        const int g = std::min((x + q) / kCalmStep, g1) - g0;
+        u[q] = du[g];
+        v[q] = dv[g];
+      }
+      const v4f y = sg * (a + (b - a) * f - sb) * yscale;
+      const v4u px = yuv_px(y, u, v);
+      store_lanes(row + x, px, cnt);
     }
-    const v4f y = sg * (a + (b - a) * f - sb) * yscale;
-    const v4u px = yuv_px(y, u, v);
-    store_lanes(row + x, px, cnt);
-  }
+  };
+  if (flat) draw(true);
+  else draw(false);
 }
 
 // Behind the channel filter: what the colour of each stretch of [x0, x1) is to be multiplied by, on top of what the
@@ -210,9 +270,9 @@ const float *LineDrawer::size_by_brightness(const SampleRings &R, double base, i
   constexpr int kStretch = FilterColour::kStretch;
   const float k = 1 / _filter.gain(p.sign * p.blank);  // (the levels are the signal's the right way up: sync_levels.h)
   const float *lr = R.luma.data();
-  const double *xo = _px_off.data();
+  const float *xo = _px_off.data();
   for (int c = x0 / kStretch; c <= (x1 - 1) / kStretch; c++) {
-    const int64_t i = static_cast<int64_t>(base + xo[std::min(c * kStretch, _w - 1)]);
+    const int64_t i = static_cast<int64_t>(base + static_cast<double>(xo[std::min(c * kStretch, _w - 1)]));
     float y = 0;
     for (int q = 0; q < kSizedTaps; q++) y += lr[(i + _sized_at[q]) & R.mask];
     const float size = k * _filter.gain(y * (1.f / kSizedTaps));
