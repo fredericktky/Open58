@@ -46,9 +46,15 @@
 // read as 36), of 66 (23 and 10, all their 92 and 40 bits), and 540p60's of 62 in the narrow band: 17 MS/s, frames 268
 // symbols apart. The picture sizes are the encoder's (kepyur's decoder gives 540 lines; the encoder takes 536), the
 // frames' timing 720p60's and 540p90 crop's (the same pixel clocks), 540p60's about 2.6 frames to a long one (no fixed
-// cycle: 3 is the nearest). Where their headers end was not measured, nor the end of their streams: their picture is
-// taken from symbol 19 on (720p60's header ends at 18), the front end passing over the header's kind as it does inside
-// every picture, and their frames end as the others do. Not run on a real VTX here.
+// cycle: 3 is the nearest). Where 960x720p60's and 540p60's headers end was not measured, nor the end of their streams:
+// their picture is taken from symbol 19 on (720p60's header ends at 18), the front end passing over the header's kind as
+// it does inside every picture, and their frames end as the others do. Not run on a real VTX here.
+//
+// 540p90 was measured on a recording of a real VTX set to it (2026-12-13, status byte 0xEE): its header's kind runs to
+// symbol 37 and its picture starts at 38; inside it one symbol in about 66 is of the header's kind, and now and then
+// that is symbol 38 itself. Learned as a median (PictureStart), where the pictures began came out 38 or 39 frame by
+// frame, and taken from 39 a picture that began at 38 lost its first symbol's cells: the whole frame moved, colour
+// noise from the top (about one frame in five). So 540p90's start is fixed at 38 (picture_measured).
 #pragma once
 #include <algorithm>
 #include <cstddef>
@@ -112,7 +118,7 @@ inline constexpr Mode k720p60{"720p60", 426, 7, 17, 960, 720, 90, 60, kUnit62, B
 inline constexpr Mode k540p90crop{"540p90 crop", 284, 11, 55, 720, 536, 67, 45, kUnit62, Band::Wide, Aspect::Standard};
 inline constexpr Mode k1080p30{"1080p30", 852, 4, 35, 1440, 1080, 135, 90, kUnit54, Band::Wide, Aspect::Wide};
 inline constexpr Mode k960x720p60{"960x720p60", 426, 12, 19, 960, 720, 90, 60, kUnit56, Band::Wide, Aspect::Camera};
-inline constexpr Mode k540p90{"540p90", 284, 11, 19, 720, 536, 67, 45, kUnit66, Band::Wide, Aspect::Standard};
+inline constexpr Mode k540p90{"540p90", 284, 11, 38, 720, 536, 67, 45, kUnit66, Band::Wide, Aspect::Standard};
 inline constexpr Mode k540p60{"540p60", 268, 3, 19, 720, 536, 67, 45, kUnit62, Band::Narrow, Aspect::Standard};
 inline constexpr const Mode *kModes[] = {&k720p60, &k540p90crop, &k1080p30, &k960x720p60, &k540p90, &k540p60};
 // How many of the decoder's modes a front end of a band sees, and that one when it is one (the narrow band's 540p60:
@@ -270,6 +276,9 @@ class VtxMode {
   bool agreed_ = false;
 };
 
+// Whether a mode's picture_from was measured on a real VTX: the modes the symbols after the header tell, and 540p90.
+inline bool picture_measured(const Mode &m) { return ModeReader::tells(m) || &m == &k540p90; }
+
 // Where the frames' pictures begin, as the front end takes their cells, and whether the frame under way's has begun:
 // at its first three symbols in a row over the line (symbol_kind.h) from the mode's picture_from. A mode the symbols
 // after its header tell (ModeReader::tells) has its picture_from measured. One they do not was not measured: its
@@ -284,7 +293,7 @@ class PictureStart {
   // The frames go by m from now on: what was learned of another mode goes.
   void mode(const Mode &m) {
     measured_ = from_ = m.picture_from;
-    learn_ = !ModeReader::tells(m), n_ = 0;
+    learn_ = !picture_measured(m), n_ = 0;
   }
   void frame_begins() { run_ = 0; }  // a frame begins: its picture has not
   // The frame's symbol s (from the mode's picture_from on): over the line or not. A frame begun on schedule (`header`

@@ -689,8 +689,8 @@ static void the_vtx_says_its_mode() {
   CHECK(shape(hdz::k720p60, link) == "none" && shape(hdz::k1080p30, link) == "16:9");
 }
 
-// The modes the frames do not tell (960x720p60, 540p90: their frames' timing is 720p60's and 540p90 crop's, and their
-// headers' length was not measured): with the VTX's status packets every frame comes in the mode they say, cell for
+// The modes the frames do not tell (960x720p60, 540p90: their frames' timing is 720p60's and 540p90 crop's; 960x720p60's
+// header length was not measured, 540p90's was: mode.h): with the VTX's status packets every frame comes in the mode they say, cell for
 // cell; without them no frame of theirs is shown as the mode the frames' timing would make it. And the narrow band's
 // 540p60, to a narrow front end: its one mode.
 static void the_modes_the_status_tells() {
