@@ -91,6 +91,11 @@ class FrontEnd {
   void set_strips(int rows) { strip_rows_ = rows; }
   void equalize(std::vector<EqIn> &&batch, const FrameFn &on_frame, std::vector<std::vector<EqIn>> &done);
   void equalize_gap() { eq_apply(EqIn::Unlock); }
+  // Samples near these symbols were zeros in place of lost USB banks: the frame in progress is dropped (its rest
+  // would decode from them as garbage), and the next frame start is awaited. Lock, gain and data link stay.
+  void equalize_hole() {
+    if (in_frame_) in_frame_ = false, dropped_++;
+  }
   Status status() const;
   // The data link's state. Belongs to the equalizer's side (push, push_resampled or equalize's thread).
   const Osd &osd() const { return dl_.osd(); }

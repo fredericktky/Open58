@@ -242,7 +242,7 @@ void Radio::watch_hdz(Bank &b) {
   const size_t pairs = _hiq.size() / 2;
   y.resize(_rs->capacity(pairs));
   y.resize(_rs->process(_hiq.data(), pairs, y.data()));
-  FBlock blk{std::move(y), {}, {}, _watch_id, _band.load(), _rs_shift, {b.t, t_in}};
+  FBlock blk{std::move(y), {}, {}, _watch_id, _band.load(), _rs_shift, {b.t, t_in}, b.hole};
   if (_two) {  // on to antenna B's resampler (resample_b_loop), which queues it for the front end
     {
       std::unique_lock<std::mutex> l(_bm);
@@ -267,6 +267,8 @@ void Radio::queue_block(FBlock &blk) {
       recycle(_fq.front());
       _fq.pop_front();
       _fdropped++;
+      if (!_fq.empty()) _fq.front().hole = true;  // samples are missing before it
+      else blk.hole = true;
     }
     blk.ts[2] = Clock::now();
     _fq.push_back(std::move(blk));
@@ -375,6 +377,7 @@ void Radio::frontend_loop() {
   auto t_prev = Clock::now();  // the block before: when it was taken, the cpu time then
   double cpu_prev = thread_cpu_s(), cpu_t0 = cpu_prev;
   bool deep = false;  // the queue is half full and that was logged
+  int holes = 0;  // batches still to drop the frame in progress for: a hole's symbols may come a batch late
   while (!_stop) {
     FBlock blk;
     bool have = false;
@@ -424,6 +427,7 @@ void Radio::frontend_loop() {
       }
       syms.clear();
       fe->push_sync(blk.y.data(), blk.y.size(), syms, blk.y_b.empty() ? nullptr : blk.y_b.data());
+      if (blk.hole) holes = 2;  // this block's batch and the next: the zeros' symbols may come out with either
       {  // for Best's selector on the DSP thread: is the antenna in use weak?
         const hdz::Status st = fe->status();
         _fe_locked = st.locked, _fe_reading = st.ant_snr_db[0];
@@ -441,7 +445,8 @@ void Radio::frontend_loop() {
             _eq.front().gap = true;  // the batch after the drop
           }
           blk.ts[3] = Clock::now();
-          _eq.push_back(EBatch{fe, std::move(syms), watch, false, blk.ts});
+          _eq.push_back(EBatch{fe, std::move(syms), watch, false, blk.ts, holes > 0});
+          if (holes > 0) holes--;
         }
       }
       _eqcv.notify_one();
@@ -493,6 +498,7 @@ void Radio::equalize_loop() {
     if (b.fe && b.watch == _watch_id) {
       const auto ta = Clock::now();
       if (b.gap) b.fe->equalize_gap();  // symbols are missing: as an unlock, the frame in progress is dropped and the next start awaited
+      else if (b.hole) b.fe->equalize_hole();  // symbols from zeros: the frame in progress would be garbage from here
       done.clear();
       _eq_ts = b.ts;
       _eq_watch = b.watch;

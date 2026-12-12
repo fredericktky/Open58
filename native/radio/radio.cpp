@@ -166,9 +166,10 @@ void Radio::start_stream() {
     static const std::vector<uint8_t> zeros(wsdr::Stream8822b::kBankSamples * 8);
     if (m.gap && m.gap <= kGapFill)
       for (uint32_t g = m.gap; g && n <= zeros.size(); g--)
-        on_bank(zeros.data(), n, m.seq - g, m.gen, m.fs, m.centre_hz, m.shift_hz);
+        on_bank(zeros.data(), n, m.seq - g, m.gen, m.fs, m.centre_hz, m.shift_hz, true);
     // a stale bank (BankMeta::stale) partly holds an older bank and the chip's own words: zeros too, as for a gap
-    on_bank(m.stale && n <= zeros.size() ? zeros.data() : b, n, m.seq, m.gen, m.fs, m.centre_hz, m.shift_hz);
+    const bool stale = m.stale && n <= zeros.size();
+    on_bank(stale ? zeros.data() : b, n, m.seq, m.gen, m.fs, m.centre_hz, m.shift_hz, stale);
   });
 }
 
@@ -227,7 +228,8 @@ void Radio::close() {
 }
 
 // Receiver stream thread: copy only.
-void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, double fs, double centre, double shift) {
+void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, double fs, double centre, double shift,
+                    bool hole) {
   thread_local bool boosted = false;
   if (!boosted) {
     boosted = true;
@@ -259,7 +261,7 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
       _q.pop_front();
       _dropped++;
     }
-    _q.push_back(Bank{std::move(v), seq, gen, fs, centre, shift, t_now});
+    _q.push_back(Bank{std::move(v), seq, gen, fs, centre, shift, t_now, hole});
   }
   _banks++;
   _qcv.notify_one();

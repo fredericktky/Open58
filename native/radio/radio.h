@@ -164,6 +164,7 @@ private:
     uint32_t gen;
     double fs, centre_hz, shift_hz;
     Clock::time_point t;  // when it arrived
+    bool hole = false;    // zeros in place of a bank the stream lost (or a stale one): no signal in it
   };
   struct ScanStep {
     Kind kind;
@@ -173,7 +174,8 @@ private:
 
   // ---- shared (radio.cpp) ----
   void dsp_loop();
-  void on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, double fs, double centre, double shift);
+  void on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, double fs, double centre, double shift,
+               bool hole = false);
   void tune(double hz, int rate_sel, Kind kind);
   void handle_scan(Bank &b);
   ScanStep scan_next();  // the step in hand, done capturing; starts the retune to the one after it
@@ -386,6 +388,8 @@ private:
     hdz::Band band;
     double shift;    // where the carrier was before the resampler moved it to 0 Hz (the front end's offset)
     Stamps ts;
+    bool hole = false;  // made from zeros in place of lost banks, or blocks before it were dropped: the frame in
+                        // progress is lost (frontend_loop -> EBatch::hole)
   };
   static constexpr size_t kFrontEndQueue = 256;  // ~50 ms
   std::thread _frontend;
@@ -406,6 +410,7 @@ private:
     uint64_t watch;
     bool gap;  // batches before this one were dropped: the frame in progress is lost
     Stamps ts;
+    bool hole = false;  // its samples had zeros for lost banks: the frame in progress is dropped, the lock kept
   };
   static constexpr size_t kEqQueue = 256;  // ~50 ms, about 5 symbols (43 kB) each
   std::thread _equalizer;
