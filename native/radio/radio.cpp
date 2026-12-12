@@ -36,9 +36,11 @@ double thread_cpu_s() {
   return s(k) + s(u);
 }
 
-// nice -20..19 as Windows thread priorities: below 0 above normal, -10 or below highest, above 0 below normal
+// nice -20..19 as Windows thread priorities: below 0 above normal, -10 or below highest, -15 or below (the usb
+// stream) time critical, above 0 below normal. At highest the usb stream was level with the 7 DSP threads of every
+// HDZero watch, and with two watches it waited for a core long enough to miss the chip's deadline.
 void boost_thread(const char *what, int nice) {
-  const int p = nice <= -10 ? THREAD_PRIORITY_HIGHEST : nice < 0 ? THREAD_PRIORITY_ABOVE_NORMAL
+  const int p = nice <= -15 ? THREAD_PRIORITY_TIME_CRITICAL : nice <= -10 ? THREAD_PRIORITY_HIGHEST : nice < 0 ? THREAD_PRIORITY_ABOVE_NORMAL
               : nice > 0 ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_NORMAL;
   const bool ok = SetThreadPriority(GetCurrentThread(), p);
   KP_LOGI("radio: %s thread %lu nice %d (priority %d): %s", what, GetCurrentThreadId(), nice, p, ok ? "ok" : "refused");

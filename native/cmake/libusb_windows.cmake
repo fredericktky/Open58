@@ -28,11 +28,30 @@ string(REPLACE "${_anchor}" "${_anchor}
 file(CONFIGURE OUTPUT ${_winusb_out} CONTENT "${_w}" @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_winusb_src})
 
+# The I/O completion thread (one per libusb context) takes every WinUSB read the adapter finishes, ~24k a second
+# per adapter at 40 MS/s. libusb leaves it at normal priority, under every DSP thread (highest): with two HDZero
+# watches those took its core and the reads were not reposted in time (the chip drops banks). Time critical, as
+# the usb stream thread it feeds; it only moves transfers, so it cannot starve anyone.
+set(_common_src ${_lu}/libusb/os/windows_common.c)
+set(_common_out ${CMAKE_BINARY_DIR}/libusb-patched/windows_common.c)
+file(READ ${_common_src} _c)
+set(_canchor "	priv->completion_port_thread = (HANDLE)_beginthreadex(NULL, 0, windows_iocp_thread, ctx, 0, NULL);")
+string(FIND "${_c}" "${_canchor}" _at)
+if(_at EQUAL -1)
+  message(FATAL_ERROR "libusb_windows.cmake: the IOCP priority patch no longer fits ${_common_src}")
+endif()
+string(REPLACE "${_canchor}" "${_canchor}
+	/* kepyur: completion thread above the DSP threads (native/cmake/libusb_windows.cmake) */
+	if (priv->completion_port_thread != NULL)
+		SetThreadPriority(priv->completion_port_thread, THREAD_PRIORITY_TIME_CRITICAL);" _c "${_c}")
+file(CONFIGURE OUTPUT ${_common_out} CONTENT "${_c}" @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_common_src})
+
 add_library(usb-1.0-static STATIC
   ${_lu}/libusb/core.c ${_lu}/libusb/descriptor.c ${_lu}/libusb/hotplug.c ${_lu}/libusb/io.c
   ${_lu}/libusb/strerror.c ${_lu}/libusb/sync.c
   ${_lu}/libusb/os/events_windows.c ${_lu}/libusb/os/threads_windows.c
-  ${_lu}/libusb/os/windows_common.c ${_lu}/libusb/os/windows_usbdk.c ${_winusb_out})
+  ${_common_out} ${_lu}/libusb/os/windows_usbdk.c ${_winusb_out})
 target_include_directories(usb-1.0-static PRIVATE ${CMAKE_CURRENT_LIST_DIR}/libusb_windows ${_lu}/libusb/os
   ${_lu}/libusb)
 target_include_directories(usb-1.0-static PUBLIC ${_lu}/libusb)
