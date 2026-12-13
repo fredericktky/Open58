@@ -353,6 +353,14 @@
             <input type="checkbox" checked={tuneFeed.comb} onchange={(e) => tuneFeed.setComb(e.currentTarget.checked)} />
             <span>NTSC Comb filter</span>
           </label>
+          <label class="opt check">
+            <input type="checkbox" checked={tuneFeed.smooth} onchange={(e) => tuneFeed.setSmooth(e.currentTarget.checked)} />
+            <span>Smooth lines</span>
+          </label>
+          <label class="opt check">
+            <input type="checkbox" checked={tuneFeed.hide} onchange={(e) => tuneFeed.setHide(e.currentTarget.checked)} />
+            <span>HDZero: hide broken blocks</span>
+          </label>
           <button class="tbtn" onclick={() => { tuneFeed.streamTest(1, 15); tuningSlot = -1; }}>
             40 MS/s test (15s)
           </button>

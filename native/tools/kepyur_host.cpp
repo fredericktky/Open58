@@ -398,6 +398,11 @@ private:
         if (!args(on)) return;
         _radio->set_comb(on != 0);
         reply(op, true, on ? "on" : "off");
+      } else if (op == "smooth") {
+        int on = 1;
+        if (!args(on)) return;
+        _radio->set_smooth_lines(on != 0);
+        reply(op, true, on ? "on" : "off");
       } else if (op == "watchrate") {
         int r = 1;
         if (!args(r)) return;

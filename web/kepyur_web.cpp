@@ -16,6 +16,7 @@
 //   diversity 0|1|2            one / combine / best, from the next watch
 //   comb 0|1                   NTSC chroma comb, from the next watch
 //   hide 0|1                   HDZero block hiding (on by default; off-grid channels only), at once
+//   smooth 0|1                 analog Smooth lines (interpolated in place of doubled lines), at once
 //   watchrate 1|2              analog watch at 40 / 20 MS/s (?debug)
 //   test RATE_SEL SECS         stream test (?debug)
 // Events: "status" every 250 ms; "osd" (HDZero, cols, rows, cells) whenever the watched VTX's screen changes.
@@ -183,6 +184,11 @@ void run(const std::string &line) {
       int on = 0;
       if (!args(on)) return;
       g_radio->set_comb(on != 0);
+      reply(op, true, on ? "on" : "off");
+    } else if (op == "smooth") {
+      int on = 1;
+      if (!args(on)) return;
+      g_radio->set_smooth_lines(on != 0);
       reply(op, true, on ? "on" : "off");
     } else if (op == "watchrate") {
       int r = 1;

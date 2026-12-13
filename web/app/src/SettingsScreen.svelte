@@ -32,6 +32,16 @@
         <Toggle label="Colour filter" checked={app.settings.comb} onchange={(v) => app.setPref('comb', v)} />
       </div>
       <div class="row">
+        <div class="col"><div class="head"><b>Smooth lines</b></div>
+          <p>Analog: the lines between each field's lines are filled in along edges instead of every line drawn twice. Smoother edges, no up-and-down shimmer.</p></div>
+        <Toggle label="Smooth lines" checked={app.settings.smooth} onchange={(v) => app.setPref('smooth', v)} />
+      </div>
+      <div class="row">
+        <div class="col"><div class="head"><b>Hide broken blocks</b></div>
+          <p>HDZero, on channels off the 5 MHz grid (R1, R3, R4…): blocks spoilt next to the adapter's centre are hidden instead of shown as coloured boxes.</p></div>
+        <Toggle label="Hide broken blocks" checked={app.settings.hide} onchange={(v) => app.setPref('hide', v)} />
+      </div>
+      <div class="row">
         <div class="col"><div class="head"><b>Diversity</b><span class="tag"><Icon name="chip" size={12} />More CPU</span></div>
           <p>Combine adds both antennas (A and B) together: the steadiest picture through fades, more CPU. Best receives on the better one alone: less CPU.</p></div>
         <div class="w200"><Segmented options={['Combine', 'Best']} selected={Math.max(modes.indexOf(app.settings.diversity), 0)} label="Diversity"

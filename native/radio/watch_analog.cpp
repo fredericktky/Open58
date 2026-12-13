@@ -159,7 +159,7 @@ void Radio::watch_analog(Bank &b) {
   if (std::fabs(b.centre_hz + b.shift_hz - req) > 1e3 || b.fs != wsdr::Receiver::rate_of(req_rate)) return;
   if (!_fe || b.fs != _fe_fs || b.shift_hz != _fe_shift) {
     _fe = std::make_shared<FrontEnd>(b.fs, b.shift_hz, [this](const Frame &f) { on_frame(f); }, DecoderOpts{},
-                                     PictureOpts{.comb = _watch_comb.load(), .strips = _strips.load()});
+                                     PictureOpts{.comb = _watch_comb.load(), .smooth_lines = _smooth.load(), .strips = _strips.load()});
     _fe_fs = b.fs;
     _fe_shift = b.shift_hz;
     _repair.new_stream();
@@ -254,7 +254,7 @@ void Radio::decode_analog_loop() {
     _lat_blk[0] = blk.usb_q_ms, _lat_blk[1] = blk.demod_ms;
     _lat_blk[2] = std::chrono::duration<float, std::milli>(ta - blk.t_done).count();
     _lat_t = ta;
-    cur->set_picture({.comb = _watch_comb.load(), .strips = _strips.load()});
+    cur->set_picture({.comb = _watch_comb.load(), .smooth_lines = _smooth.load(), .strips = _strips.load()});
     cur->decode(blk.d);
     busy += std::chrono::duration<double>(Clock::now() - ta).count();
     {

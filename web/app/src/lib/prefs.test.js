@@ -9,17 +9,17 @@ function memory(init = {}) {
 
 test('defaults', () => {
   const p = makePrefs(memory());
-  expect([p.comb, p.diversity, p.readout, p.readoutPos, p.last, p.recent]).toEqual([false, 'combine', true, 'left', null, []]);
+  expect([p.comb, p.smooth, p.diversity, p.readout, p.readoutPos, p.last, p.recent]).toEqual([true, true, 'combine', true, 'left', null, []]);
 });
 
 test('round_trip', () => {
   const s = memory();
   const p = makePrefs(s);
-  p.comb = true; p.diversity = 'best'; p.readout = false; p.readoutPos = 'bottom';
+  p.comb = false; p.smooth = false; p.diversity = 'best'; p.readout = false; p.readoutPos = 'bottom';
   p.remember({ hz: 5658e6, kind: 1 });
   p.remember({ hz: 5695e6, kind: 0 });
   const q = makePrefs(s);
-  expect([q.comb, q.diversity, q.readout, q.readoutPos]).toEqual([true, 'best', false, 'bottom']);
+  expect([q.comb, q.smooth, q.diversity, q.readout, q.readoutPos]).toEqual([false, false, 'best', false, 'bottom']);
   expect(q.last).toEqual({ hz: 5695e6, kind: 0 });
   expect(q.recent).toEqual([{ hz: 5695e6, kind: 0 }, { hz: 5658e6, kind: 1 }]);
 });
@@ -27,7 +27,7 @@ test('round_trip', () => {
 test('prefs_survive_throwing_storage', () => {
   const boom = () => { throw new Error('SecurityError'); };
   const p = makePrefs({ getItem: boom, setItem: boom, removeItem: boom });
-  expect([p.comb, p.diversity, p.readout, p.readoutPos, p.last, p.recent]).toEqual([false, 'combine', true, 'left', null, []]);
+  expect([p.comb, p.smooth, p.diversity, p.readout, p.readoutPos, p.last, p.recent]).toEqual([true, true, 'combine', true, 'left', null, []]);
   expect(() => { p.comb = true; p.remember({ hz: 5658e6, kind: 0 }); }).not.toThrow();
   expect(makePrefs(null).readout).toBe(true); // no storage at all
 });
@@ -40,7 +40,7 @@ test('prefs_garbage_falls_back', () => {
   expect(p.readoutPos).toBe('left');
   expect(p.diversity).toBe('combine');
   expect(p.recent).toEqual([]);
-  expect(p.comb).toBe(false);
+  expect(p.comb).toBe(true); // garbage: the default (on)
   expect(p.last).toBeNull();
 });
 

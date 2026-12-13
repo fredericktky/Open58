@@ -36,7 +36,7 @@ export function createApp({ radio, usb, prefs, now = () => performance.now() }) 
     channels: [],
     testLine: null, statsOn: false, logTick: 0,
     needsPick: false, // replugged, but the browser no longer lists it: Connect (a click) picks it again
-    settings: { comb: prefs.comb, diversity: prefs.diversity, readout: prefs.readout, readoutPos: prefs.readoutPos },
+    settings: { comb: prefs.comb, smooth: prefs.smooth, hide: prefs.hide, diversity: prefs.diversity, readout: prefs.readout, readoutPos: prefs.readoutPos },
     recent: prefs.recent, last: prefs.last,
     letterbox: 0, placement: null, // set by the video stage
     aspect: 4 / 3, // the picture's shape: 16:9 when an HDZero VTX says so (status.js pictureAspect)
@@ -147,6 +147,8 @@ export function createApp({ radio, usb, prefs, now = () => performance.now() }) 
       }
       await cmd(`diversity ${prefs.diversity === 'best' ? DIV_BEST : DIV_COMBINE}`);
       await cmd(`comb ${prefs.comb ? 1 : 0}`);
+      await cmd(`smooth ${prefs.smooth ? 1 : 0}`);
+      await cmd(`hide ${prefs.hide ? 1 : 0}`);
       if (stale()) return;
       const ch = await cmd('channels');
       if (stale()) return;
@@ -261,6 +263,8 @@ export function createApp({ radio, usb, prefs, now = () => performance.now() }) 
   async function setPref(key, v) {
     prefs[key] = v;
     app.settings[key] = prefs[key];
+    if (key === 'smooth') return void (await cmd(`smooth ${v ? 1 : 0}`));  // at the next line: no new watch
+    if (key === 'hide') return void (await cmd(`hide ${v ? 1 : 0}`));  // at once: no new watch
     if (key === 'comb') await cmd(`comb ${v ? 1 : 0}`);
     else if (key === 'diversity') await cmd(`diversity ${v === 'best' ? DIV_BEST : DIV_COMBINE}`);
     else return;

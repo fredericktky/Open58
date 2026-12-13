@@ -39,8 +39,13 @@ export function makePrefs(storage) {
   if (old !== undefined) try { storage?.removeItem('kepyur.lastMhz'); } catch {}
 
   return {
-    get comb() { return bool('comb', false); },
+    get comb() { return bool('comb', true); },
     set comb(v) { write('comb', !!v); },
+    get smooth() { return bool('smooth', true); },
+    set smooth(v) { write('smooth', !!v); },
+    /** HDZero block hiding (off-grid channels: the boxes next to the adapter's DC hidden) */
+    get hide() { return bool('hide', true); },
+    set hide(v) { write('hide', !!v); },
     /** "combine" | "best" */
     get diversity() { return diversityFrom(read('diversity') ?? null, null); },
     set diversity(v) { write('diversity', v); },

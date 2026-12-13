@@ -96,6 +96,10 @@ public:
   // lines at a time, PictureOpts::strips; HDZero kHdzStripRows picture rows), from the next field or frame on.
   // For a sink that puts a strip on the screen at once: through a queue that shows every picture in turn it only costs.
   void set_strips(bool on) { _strips = on; }
+  // Analog: Smooth lines (PictureOpts::smooth_lines: each field's lines in their own place, the lines between
+  // interpolated along edges, in place of every line drawn twice). Takes effect at the next line. On by default, as
+  // in fpvDROID.
+  void set_smooth_lines(bool on) { _smooth = on; }
   // Analog: the adapter's DC filter undone on the watched stream (Blind spot repair: blind_spot_repair.h), on by
   // default. Debug: off to see the picture without it. Takes effect with the next samples.
   void set_blind_spot_repair(bool on) { _repair.set_wanted(on); }
@@ -249,6 +253,7 @@ private:
   std::atomic<bool> _stop{false};
   std::atomic<bool> _strips{false};   // set_strips
   std::atomic<bool> _hide_blocks{true};  // set_hide_blocks
+  std::atomic<bool> _smooth{true};    // set_smooth_lines
   std::atomic<int> _hdz_rows{kHdzStripRows};  // set_hdz_strip_rows
   std::atomic<float> _display_ms{0};  // note_display
   std::atomic<float> _screen_ms{0};   // note_screen

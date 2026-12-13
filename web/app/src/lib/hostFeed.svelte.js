@@ -185,8 +185,10 @@ export function createHostFeed(adapter, slotIndex) {
     aspect: 4 / 3,
     watched: null, // { hz, kind }
     pilots: [],
-    diversity: 'best', // 'one' | 'best' | 'combine'
-    comb: false,
+    diversity: 'combine', // 'one' | 'best' | 'combine' (fpvDROID's defaults: Combine, comb filter and Smooth lines on)
+    comb: true,
+    smooth: true,
+    hide: true, // HDZero block hiding
     paintedFps: 0,
     testLine: null,
     attachCanvas,
@@ -197,6 +199,8 @@ export function createHostFeed(adapter, slotIndex) {
     stopScan,
     setDiversity,
     setComb,
+    setSmooth,
+    setHide,
     streamTest,
     destroy,
   });
@@ -364,6 +368,8 @@ export function createHostFeed(adapter, slotIndex) {
       feed.usb = op.text === 'USB 3' ? 3 : 2;
       await sendCmd(`diversity ${feed.diversity === 'best' ? DIV_BEST : feed.diversity === 'combine' ? DIV_COMBINE : DIV_ONE}`);
       await sendCmd(`comb ${feed.comb ? 1 : 0}`);
+      await sendCmd(`smooth ${feed.smooth ? 1 : 0}`);
+      await sendCmd(`hide ${feed.hide ? 1 : 0}`);
       feed.state = 'running';
 
       // Restore last watched channel for this adapter port if saved
@@ -430,6 +436,19 @@ export function createHostFeed(adapter, slotIndex) {
     if (feed.state !== 'running') return;
     await sendCmd(`comb ${on ? 1 : 0}`);
     if (feed.watched) await watch(feed.watched.hz, feed.watched.kind);
+  }
+
+  // Smooth lines: the decoder takes it at the next line, so no new watch
+  async function setSmooth(on) {
+    feed.smooth = !!on;
+    if (feed.state !== 'running') return;
+    await sendCmd(`smooth ${on ? 1 : 0}`);
+  }
+
+  async function setHide(on) {
+    feed.hide = !!on;
+    if (feed.state !== 'running') return;
+    await sendCmd(`hide ${on ? 1 : 0}`);
   }
 
   async function streamTest(rate = 1, secs = 15) {

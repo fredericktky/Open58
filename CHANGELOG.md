@@ -8,6 +8,9 @@ Not yet run on a phone, a Quest or an adapter:
   is now taken out with one antenna too, and **Hide broken blocks** (Settings, on by default) keeps the frame
   before, or a blend of the neighbours, where a block next to the adapter's centre decoded wrong. See
   [docs/HDZERO-OFF-GRID-CHANNELS.md](docs/HDZERO-OFF-GRID-CHANNELS.md).
+- **Analog: Smooth lines** (Settings, on by default): the lines between each field's lines are filled in along
+  edges instead of each line drawn twice.
+- **Windows host: Combine, the colour filter and Smooth lines are on by default**, as in fpvDROID.
 - **Analog: about 2 dB more reach at the default rate.** The adapter's receive filter was 40 MHz wide where it
   was meant to be 20, so noise and neighbours from beside the channel folded into the picture. Found and
   measured by [fpvDROID](https://github.com/Auburn/fpvDROID); fixed in wifi-sdr. It needs a fixed gain, so:
