@@ -11,5 +11,10 @@ int fastest_core(bool *alone = nullptr);
 bool keep_on_core(int cpu);
 // The calling thread back on every core.
 void any_core();
+// Windows: keep the whole process (libusb's completion thread too) off logical CPUs 0 and 1, where Windows' USB
+// driver finishes the adapters' transfers (its DPCs: about 30 % of each core per adapter at 40 MS/s, measured on a
+// Ryzen 7 5800H with two adapters). The work moves to idle cores and 0 and 1 are left the driver's: 60 -> 30 %.
+// Only with 6 or more CPUs, and not when KEPYUR_ALL_CORES is set. The CPUs left, 0 when nothing changed.
+int avoid_usb_cores();
 
 }  // namespace kp

@@ -5,6 +5,11 @@
 #endif
 
 #include <cstdio>
+#include <cstdlib>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace kp {
 
@@ -52,6 +57,21 @@ void any_core() {
   for (int c = 0; c < CPU_SETSIZE; c++) CPU_SET(c, &all);
   sched_setaffinity(0, sizeof all, &all);
 }
+#endif
+
+#ifdef _WIN32
+int avoid_usb_cores() {
+  if (std::getenv("KEPYUR_ALL_CORES")) return 0;
+  DWORD_PTR mine = 0, sys = 0;
+  if (!GetProcessAffinityMask(GetCurrentProcess(), &mine, &sys)) return 0;
+  const DWORD_PTR want = mine & ~DWORD_PTR(3);
+  int left = 0;
+  for (DWORD_PTR m = want; m; m &= m - 1) left++;
+  if (want == mine || left < 4 || !SetProcessAffinityMask(GetCurrentProcess(), want)) return 0;
+  return left;
+}
+#else
+int avoid_usb_cores() { return 0; }
 #endif
 
 }  // namespace kp

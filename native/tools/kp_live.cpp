@@ -40,6 +40,7 @@
 #endif
 
 #include "adapters_usb.h"
+#include "cores.h"
 #include "log.h"
 #include "radio.h"
 #include "session.h"
@@ -201,6 +202,7 @@ int main(int argc, char **argv) {
     bus = r.after.bus;
     port = r.after.port;
   }
+  if (int n = kp::avoid_usb_cores()) KP_LOGI("kp_live: on %d CPUs, off 0 and 1 (the USB driver's)", n);
 #ifdef _WIN32
   _setmode(_fileno(stdout), _O_BINARY);  // --frames: raw pictures, never text-mode newlines
 #endif

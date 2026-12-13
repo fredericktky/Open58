@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "adapters_usb.h"
+#include "cores.h"
 #include "log.h"
 #include "radio.h"
 #include "spectrum.h"
@@ -533,6 +534,7 @@ int main(int argc, char **argv) {
 
   std::error_code ec;
   site_root = fs::weakly_canonical(site_root, ec);
+  if (int n = kp::avoid_usb_cores()) KP_LOGI("kepyur-host: on %d CPUs, off 0 and 1 (the USB driver's)", n);
 
   if (!kp::ws::init_sockets()) {
     std::fprintf(stderr, "kepyur-host: failed to initialize sockets\n");
