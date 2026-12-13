@@ -4,6 +4,9 @@
 
 Not yet run on a phone, a Quest or an adapter:
 
+- **Auto system: analog or HDZero, whichever is on the channel.** A watch that shows no picture for 4 s tries
+  the same channel as the other system, and stays with the one that shows a picture: on R1, power up an analog
+  VTX or an HDZero one and its picture comes up either way. On by default (`autokind 0` turns it off).
 - **HDZero: fewer boxes on channels off the 5 MHz grid** (R1, R3-R6, R8, L1-L4, L6-L8). The adapter's DC offset
   is now taken out with one antenna too, and **Hide broken blocks** (Settings, on by default) keeps the frame
   before, or a blend of the neighbours, where a block next to the adapter's centre decoded wrong. See

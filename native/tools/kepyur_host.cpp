@@ -388,6 +388,11 @@ private:
         if (!args(d)) return;
         _radio->set_diversity(d == 2 ? kp::Diversity::Best : d == 1 ? kp::Diversity::Combine : kp::Diversity::One);
         reply(op, true, std::to_string(d));
+      } else if (op == "autokind") {
+        int on = 1;
+        if (!args(on)) return;
+        _radio->set_auto_kind(on != 0);
+        reply(op, true, on ? "on" : "off");
       } else if (op == "hide") {  // HDZero block hiding 0|1, at once (Radio::set_hide_blocks)
         int on = 1;
         if (!args(on)) return;

@@ -309,6 +309,7 @@ void Radio::watch(double hz, Kind kind) {
   std::lock_guard<std::mutex> l(_m);
   _watch_hz = hz;
   _watch_kind = KP_HDZ ? kind : Kind::Analog;
+  _auto_switches = 0;
   _mode = Mode::Watch;
   _mode_epoch++;
 }
@@ -346,6 +347,11 @@ void Radio::set_watch_rate(int rate_sel) {
   std::lock_guard<std::mutex> l(_m);
   _watch_rate = rate_sel;
   _fallback = false;
+}
+
+void Radio::set_auto_kind(bool on) {
+  std::lock_guard<std::mutex> l(_m);
+  _auto_kind = KP_HDZ && on;
 }
 
 void Radio::set_gain(double db) {
@@ -481,6 +487,7 @@ void Radio::dsp_loop() {
                 wsdr::Receiver::rate_of(rate) / 1e6);
         tune(hz, rate, kind);
         _live = static_cast<int>(kind);
+        _auto.started(now_ms());
       } else if (mode == Mode::Scan) {
         int systems;
         {
@@ -548,6 +555,22 @@ void Radio::dsp_loop() {
       _busy_s = 0;
       _load_t0_ms = t;
       tick_analog();
+#if KP_HDZ
+      // Auto system: no picture for a while, the channel as the other system (a new watch, as a pick's)
+      if (_mode == Mode::Watch && _mode_epoch == _epoch_seen && _auto_kind) {
+        const bool picture = (_watch_kind == Kind::Hdz ? now_hdz() : now_analog()).locked;
+        if (_auto.update(picture, t)) {
+          const Kind other = _watch_kind == Kind::Hdz ? Kind::Analog : Kind::Hdz;
+          const double hz = other == Kind::Hdz ? hdz_channel_near(_watch_hz) : _watch_hz;
+          KP_LOGI("radio: auto system: no %s picture on %.0f MHz for %lld s, trying %s", kind_name(_watch_kind),
+                  _watch_hz / 1e6, (long long)(AutoKind::kTryMs / 1000), kind_name(other));
+          _watch_kind = other;
+          _watch_hz = hz;
+          _auto_switches++;
+          _mode_epoch++;
+        }
+      }
+#endif
       if (++_status_ticks % 5 == 0 && _mode == Mode::Watch) {
 #if KP_HDZ
         if (_watch_kind == Kind::Hdz) log_status_hdz();
@@ -715,7 +738,8 @@ std::string Radio::status_json() {
     << ",\"dsp_load\":" << _load << ",\"antennas\":" << _ants.load() << ",\"gain_db\":" << _gain_now
     << ",\"gain_auto\":" << (_gain_db >= kGainAuto ? "true" : "false")
     << ",\"watch_msps\":" << (_mode == Mode::Watch ? wsdr::Receiver::rate_of(_req_rate) / 1e6 : 0)
-    << ",\"fallback\":" << (_fallback ? "true" : "false");
+    << ",\"fallback\":" << (_fallback ? "true" : "false")
+    << ",\"auto_kind\":" << (_auto_kind ? "true" : "false") << ",\"auto_switches\":" << _auto_switches;
   if (const int act = _ant_active; _mode == Mode::Watch && act >= 0) o << ",\"ant_active\":" << act;
   if (_mode == Mode::Scan) o << ",\"scan_step\":" << _step << ",\"scan_steps\":" << _plan.size();
   if (_mode == Mode::Watch) {

@@ -17,6 +17,7 @@
 //   comb 0|1                   NTSC chroma comb, from the next watch
 //   hide 0|1                   HDZero block hiding (on by default; off-grid channels only), at once
 //   smooth 0|1                 analog Smooth lines (interpolated in place of doubled lines), at once
+//   autokind 0|1               auto system (on by default): no picture, the channel as the other system
 //   watchrate 1|2              analog watch at 40 / 20 MS/s (?debug)
 //   test RATE_SEL SECS         stream test (?debug)
 // Events: "status" every 250 ms; "osd" (HDZero, cols, rows, cells) whenever the watched VTX's screen changes.
@@ -175,6 +176,11 @@ void run(const std::string &line) {
       if (!args(d)) return;
       g_radio->set_diversity(d == 2 ? kp::Diversity::Best : d == 1 ? kp::Diversity::Combine : kp::Diversity::One);
       reply(op, true, std::to_string(d));
+    } else if (op == "autokind") {
+      int on = 1;
+      if (!args(on)) return;
+      g_radio->set_auto_kind(on != 0);
+      reply(op, true, on ? "on" : "off");
     } else if (op == "hide") {  // HDZero block hiding 0|1, at once (Radio::set_hide_blocks)
       int on = 1;
       if (!args(on)) return;

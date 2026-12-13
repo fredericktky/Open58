@@ -80,6 +80,10 @@ public:
   // Debug, analog: the rate watch uses (2 = 20 MS/s, the default; 1 = 40 MS/s); takes effect on the next
   // watch(). Also clears a 20 MS/s fallback. HDZero sets its rate from the format.
   void set_watch_rate(int rate_sel);
+  // Auto system (rules.h AutoKind), on by default: a watch that shows no picture tries the same channel as the
+  // other system, and stays with the one that shows a picture. The status's "watch" kind says which it is on.
+  // Off: a watch decodes as the system it was asked for, whatever is there. Takes effect at once.
+  void set_auto_kind(bool on);
   // Gain from the next tune on. >= kGainAuto (the default): each system's own way, analog one of 30, 15 or
   // 0 dB by the stream's level (analog_gain.h AnalogGain), HDZero following the signal level from
   // kGainStart (rules.h GainControl); the chip's AGC steps upset both. 0 .. 49: fixed, dB, both systems.
@@ -219,6 +223,9 @@ private:
   Kind _watch_kind = Kind::Analog;
   int _req_rate = 1;
   int _scan_systems = kBoth;
+  bool _auto_kind = KP_HDZ;  // set_auto_kind (analog only where HDZero is not built)
+  AutoKind _auto;            // DSP thread (under _m in its once-a-second tick)
+  uint64_t _auto_switches = 0;  // status: auto switches in this watch
   double _resume_hz = 0;
   Kind _resume_kind = Kind::Analog;
   double _gain_db = kGainAuto;

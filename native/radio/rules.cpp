@@ -58,6 +58,12 @@ bool drop_gone(std::vector<Pilot> &list, double resume_hz, Kind resume_kind, int
   return true;
 }
 
+double hdz_channel_near(double hz) {
+  for (const auto &ch : kHdzChannels)
+    if (std::fabs(ch.second - hz) <= 3e6) return ch.second;
+  return hz;
+}
+
 void FaultWindow::add(int64_t now_ms) {
   t_.push_back(now_ms);
   while (t_.size() > 3) t_.pop_front();

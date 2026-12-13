@@ -235,7 +235,21 @@ static void test_gain_control() {
   assert(none.update(1e4) == 0);
 }
 
+static void test_auto_kind() {
+  AutoKind a;
+  a.started(0);
+  assert(!a.update(false, 1000) && !a.update(false, 3000));
+  assert(a.update(false, 4000));  // nothing for kTryMs: the other system
+  a.started(4000);
+  assert(!a.update(true, 5000));  // a picture: the channel stays
+  assert(!a.update(true, 60000) && !a.update(false, 61000) && !a.update(false, 63000));
+  assert(a.update(false, 64000));  // gone for kTryMs: the other system again
+  assert(hdz_channel_near(5659.4e6) == 5658e6 && hdz_channel_near(5769e6) == 5769e6);
+  assert(hdz_channel_near(5650e6) == 5650e6);  // no HDZero channel near: as it was
+}
+
 int main() {
+  test_auto_kind();
   test_gain_control();
   test_scan_nothing_ever();
   test_scan_nothing_keeps_watched_channel();

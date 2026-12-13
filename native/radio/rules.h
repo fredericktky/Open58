@@ -61,6 +61,30 @@ Next next_watch(const std::vector<Pilot> &list, double resume_hz, Kind resume_ki
 // true says not to resume it (next_watch with resume_hz 0: the best of this scan, else idle).
 bool drop_gone(std::vector<Pilot> &list, double resume_hz, Kind resume_kind, int systems, int64_t scan_t0_ms);
 
+// Auto system (Radio::set_auto_kind): a watch that shows no picture tries its channel as the other system, so
+// plugging in an analog VTX or an HDZero one on the channel watched brings its picture up either way. A system gets
+// kTryMs from the start of its watch to show a picture, and once it has shown one it keeps the channel until the
+// picture has been gone for kTryMs (an analog decoder holds its grid through a fade: it stays "locked"). Both
+// decoders' pictures are read once a second, the first a second or so after the tune; an HDZero 540p60 VTX takes
+// the band probe's half second more (dsp/hdz/band.h). The clock is the caller's (ms, steady).
+class AutoKind {
+ public:
+  static constexpr int64_t kTryMs = 4000;
+  void started(int64_t t_ms) { since_ = t_ms; }  // a watch began (the user's, a scan's, or this rule's)
+  // Once a second: whether the watch in hand shows a picture. True: try the other system now (then started()).
+  bool update(bool picture, int64_t t_ms) {
+    if (picture || since_ < 0) since_ = t_ms;
+    return t_ms - since_ >= kTryMs;
+  }
+
+ private:
+  int64_t since_ = -1;
+};
+
+// Where an auto switch to HDZero tunes: the HDZero channel within 3 MHz of hz (an analog carrier as measured sits
+// a little off its channel), else hz.
+double hdz_channel_near(double hz);
+
 // Stream restarts during a watch: unstable at 3 or more within the last 5 s.
 class FaultWindow {
  public:
