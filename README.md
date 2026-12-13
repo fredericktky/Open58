@@ -4,7 +4,7 @@
 
 Open58 is a fork of [Kepyur](https://github.com/gilankpam/kepyur) by gilankpam. It adds a native Windows app that
 watches up to four adapters at once (see [Windows app](#windows-app)). The Android and Quest apps
-below are built from this fork (see [Get it](#get-it)); the web version is Kepyur's.
+and the web version are built from this fork (see [Get it](#get-it) and [Web version](#web-version)).
 
 ![Scanning: live HDZero video on the left, the channels found so far on the right](docs/scanning.jpg)
 
@@ -31,7 +31,7 @@ eye on your own quad, with no goggles and no receiver module.
 - **Low latency.** Measured and shown on screen: about 13 ms on a Quest 3S with HDZero.
 - **On Windows, natively.** One to four adapters on one PC, each feed in its own tile, analog and HDZero, at
   the full 40 MS/s (see [Windows app](#windows-app)).
-- **In the browser too.** The [web version](https://gilankpam.github.io/kepyur/) runs the same receiver in
+- **In the browser too.** The [web version](https://fredericktky.github.io/Open58/) runs the same receiver in
   Chrome or Edge on a computer, analog and HDZero, with the phone app's screens: a laptop ground station
   with nothing to install. It also works offline and can be installed as an app.
 
@@ -71,7 +71,7 @@ pressing the left controller's ≡ button.
 
 ## Web version
 
-**https://gilankpam.github.io/kepyur/**: plug the adapter into your computer, click Connect, and use your
+**https://fredericktky.github.io/Open58/**: plug the adapter into your computer, click Connect, and use your
 monitor as the video receiver. Works in Chrome and Edge on macOS and Linux (Firefox and Safari have no WebUSB, and on Windows it
 currently fails). It is the phone
 app in a browser window: analog and HDZero (with its OSD), both antennas, the channel panel, manual tune,
