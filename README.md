@@ -1,12 +1,16 @@
-# Kepyur
+# Open58
 
-**Watch FPV video on your phone or Meta Quest, analog and HDZero, with a USB Wi-Fi adapter.**
+**Watch FPV video on your phone, Meta Quest or Windows PC, analog and HDZero, with a USB Wi-Fi adapter.**
+
+Open58 is a fork of [Kepyur](https://github.com/gilankpam/kepyur) by gilankpam. It adds a native Windows app that
+watches up to four adapters at once (see [Windows app](#windows-app)). The Android, Quest and web versions are
+Kepyur's: the downloads and the web version below are its releases.
 
 ![Scanning: live HDZero video on the left, the channels found so far on the right](docs/scanning.jpg)
 
 <img src="docs/manual-tune.jpg" width="49%" alt="Tune manually: the channel grid, with recent channels on the left"> <img src="docs/settings.jpg" width="49%" alt="Settings: video options, each marked if it costs more CPU">
 
-Plug a TP-Link Archer T4U v3 into your phone or headset, hit Scan, and Kepyur finds every analog and HDZero
+Plug a TP-Link Archer T4U v3 into your phone or headset, hit Scan, and it finds every analog and HDZero
 video signal in the air and shows you the one you pick. Spectate a race, follow a friend's flight, or keep an
 eye on your own quad, with no goggles and no receiver module.
 
@@ -25,6 +29,8 @@ eye on your own quad, with no goggles and no receiver module.
   latency at a glance, warning stripes at the screen's edges when the signal fades, and the last frame kept on screen after a
   signal loss, so you can see where the drone went down.
 - **Low latency.** Measured and shown on screen: about 13 ms on a Quest 3S with HDZero.
+- **On Windows, natively.** One to four adapters on one PC, each feed in its own tile, analog and HDZero, at
+  the full 40 MS/s (see [Windows app](#windows-app)).
 - **In the browser too.** The [web version](https://gilankpam.github.io/kepyur/) runs the same receiver in
   Chrome or Edge on a computer, analog and HDZero, with the phone app's screens: a laptop ground station
   with nothing to install. It also works offline and can be installed as an app.
@@ -61,7 +67,8 @@ pressing the left controller's ≡ button.
 ## Web version
 
 **https://gilankpam.github.io/kepyur/**: plug the adapter into your computer, click Connect, and use your
-monitor as the video receiver. Works in Chrome and Edge (Firefox and Safari have no WebUSB). It is the phone
+monitor as the video receiver. Works in Chrome and Edge on macOS and Linux (Firefox and Safari have no WebUSB, and on Windows it
+currently fails). It is the phone
 app in a browser window: analog and HDZero (with its OSD), both antennas, the channel panel, manual tune,
 Settings and the readout.
 
@@ -73,12 +80,25 @@ Settings and the readout.
   picture stutters and the readout and edges say so (dropped frames, "USB link unstable"). Analog is watched at
   20 MS/s, which leaves the link twice the time.
 
-- **Windows:** swap the adapter's driver for WinUSB once with [Zadig](https://zadig.akeo.ie/) (Options → List All
-  Devices → the adapter, e.g. "802.11ac NIC" with USB ID 2357 0115 → WinUSB → Replace Driver). The page walks
-  you through it under "First time on Windows?". Untested so far: reports welcome (open the page with `?debug`
-  and use Copy report).
+- **Windows: the web version does not work at the moment.** WebUSB fails on Windows, so use the native
+  [Windows app](#windows-app) instead. It needs the same one-time driver swap: replace the adapter's driver with
+  WinUSB using [Zadig](https://zadig.akeo.ie/) (Options → List All Devices → the adapter, e.g. "802.11ac NIC"
+  with USB ID 2357 0115 → WinUSB → Replace Driver).
 - **Linux:** keep the `rtw88_8822bu` driver off the adapter and give your user access to it (a udev rule).
 - **macOS:** nothing to set up.
+
+## Windows app
+
+A native Windows build that drives the adapters directly through WinUSB. It reaches the full 40 MS/s that the
+browser cannot, and watches several adapters at once.
+
+- **Build:** run `scripts/build-windows.sh` in Git Bash (needs Docker), then `npm ci && npm run build` in `web/app`.
+- **Run:** double-click `Kepyur-Web.bat`. It starts `kepyur-host.exe` and opens the 1-4 feed view in your browser.
+  `Kepyur.bat` scans or watches one channel from a console window instead.
+- **Driver:** swap the adapter's driver for WinUSB once with [Zadig](https://zadig.akeo.ie/) (steps under
+  [Web version](#web-version)).
+- **Details:** [several adapters](docs/WINDOWS-MULTI-ADAPTER.md), [USB power saving](docs/WINDOWS-USB-POWER.md)
+  and [performance](docs/WINDOWS-PERFORMANCE.md).
 
 ## Known issues
 
@@ -89,12 +109,18 @@ Settings and the readout.
   steps, its own centre lands inside the HDZero signal and damages a few blocks of every frame. The HDZero goggles
   are not affected.
 
+  | Before the fix | With the fix |
+  |---|---|
+  | ![R1, 540p90, before: small grey and coloured boxes all over the picture](docs/hdzero-r1-before.jpg) | ![The same frame with the fix: most of the boxes gone](docs/hdzero-r1-after.jpg) |
+
+  *The same frame on R1 (540p90, one antenna), decoded from one recording before and after the fix.*
+
   | | Channels |
   |---|---|
   | Clean | R2, R7, E1, F1, F2, F4, L5 |
   | Some boxes | R1, R3, R4, R5, R6, R8, L1, L2, L3, L4, L6, L7, L8 |
 
-  Kepyur cleans up most of it, and **Hide broken blocks** (Settings; on by default) hides most of the boxes that
+  Open58 cleans up most of it, and **Hide broken blocks** (Settings; on by default) hides most of the boxes that
   are left. For a fully clean picture, put the VTX on one of the clean channels. Details:
   [docs/HDZERO-OFF-GRID-CHANNELS.md](docs/HDZERO-OFF-GRID-CHANNELS.md).
 
@@ -102,16 +128,24 @@ Settings and the readout.
 
 How it works, how to build it, and the measurements behind it are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-The analog decoder's weak-signal work and comb filter, the analog gain, the repair of the adapter's blind spot,
-the choice of antenna on a weak signal, and the HDZero decoder as it is now (its modes, the whole last row, the
-VTX's picture shape) are [fpvDROID](https://github.com/Auburn/fpvDROID)'s, a fork of kepyur; its picture processing came from [Play RX](https://github.com/scerstt/PlayRX).
+## Credits
 
-Kepyur stands on [wifi-sdr](https://github.com/snokvist/wifi-sdr) and [devourer](https://github.com/OpenIPC/devourer),
-which turn the adapter's Wi-Fi chip into a software-defined radio.
+- **[Kepyur](https://github.com/gilankpam/kepyur)** by gilankpam: the project Open58 is forked from.
+- **[fpvDROID](https://github.com/Auburn/fpvDROID)** by Auburn, another fork of Kepyur. Much of the receiver is theirs:
+  - **The analog Auto gain**: starts at 30 dB on a weak signal, goes up at once when it fades and down 15 dB after a
+    second at the receiver's ceiling. Ported from their
+    [pull request #95](https://github.com/Auburn/fpvDROID/pull/95) (`native/radio/analog_gain.h`), together with
+    its test traces (`native/tests/gain_tests.cpp`).
+  - The analog decoder's weak-signal work and comb filter, the repair of the adapter's blind spot, and the choice
+    of antenna on a weak signal.
+  - The HDZero decoder as it is now: its modes, the whole last row and the VTX's picture shape.
+- **[Play RX](https://github.com/scerstt/PlayRX)**: fpvDROID's picture processing came from it.
+- **[wifi-sdr](https://github.com/snokvist/wifi-sdr)** and **[devourer](https://github.com/OpenIPC/devourer)**: they turn
+  the adapter's Wi-Fi chip into a software-defined radio, which Open58, like Kepyur, stands on.
 
 ## License
 
 GPL-2.0 (wifi-sdr is GPL-2.0-only): see [LICENSE](LICENSE). The fonts included from other projects are listed
 with their licenses in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Kepyur is an independent project, not affiliated with or endorsed by HDZero, Divimath, TP-Link or Meta.
+Open58 and Kepyur are independent projects, not affiliated with or endorsed by HDZero, Divimath, TP-Link or Meta.
