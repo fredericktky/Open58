@@ -77,7 +77,7 @@ jobs:
       - name: Build the executables
         run: scripts/build-windows.sh
 
-      # the same, for CPUs with AVX2+FMA (Kepyur-Web-AVX2.bat)
+      # the same, for CPUs with AVX2+FMA (Open58-Web-AVX2.bat)
       - name: Build the AVX2 executables
         run: scripts/build-windows-avx2.sh
 
@@ -89,7 +89,7 @@ jobs:
           cp build/windows-avx2/{kepyur-host-avx2,kp_live-avx2}.exe $d/build/windows-avx2/
           cp -r build/web/site $d/build/web/
           cp scripts/windows/{kepyur.ps1,watch.cmd,hdz-debug.ps1} $d/scripts/windows/
-          cp Kepyur-Web.bat Kepyur-Web-AVX2.bat Kepyur.bat LICENSE THIRD_PARTY_NOTICES.md $d/
+          cp Open58-Web.bat Open58-Web-AVX2.bat Open58.bat LICENSE THIRD_PARTY_NOTICES.md $d/
           zip -qr open58-windows.zip $d
 
       - uses: actions/upload-artifact@v4
@@ -122,8 +122,8 @@ jobs:
             echo
             echo "Rolling build, replaced on every push to main."
             echo
-            echo "- \`open58-android.apk\`, \`open58-quest.apk\`: debug APKs (uninstall Kepyur first). Install: \`adb install -r open58-android.apk\`."
-            echo "- \`open58-windows.zip\`: the Windows app. Unzip, swap the adapter's driver for WinUSB once with Zadig, double-click \`Kepyur-Web.bat\` (or \`Kepyur-Web-AVX2.bat\` on a CPU with AVX2)."
+            echo "- \`open58-android.apk\`, \`open58-quest.apk\`: debug APKs (installs alongside Kepyur). Install: \`adb install -r open58-android.apk\`."
+            echo "- \`open58-windows.zip\`: the Windows app. Unzip, swap the adapter's driver for WinUSB once with Zadig, double-click \`Open58-Web.bat\` (or \`Open58-Web-AVX2.bat\` on a CPU with AVX2)."
           } > notes.md
           gh release delete main-latest --yes --cleanup-tag || true
           gh release create main-latest open58-android.apk open58-quest.apk open58-windows.zip --prerelease \

@@ -1,6 +1,6 @@
 {
-  "name": "kepyur",
-  "short_name": "kepyur",
+  "name": "Open58",
+  "short_name": "Open58",
   "description": "Analog and HDZero FPV video from a TP-Link Archer T4U v3, T3U or T3U Plus.",
   "start_url": "./",
   "scope": "./",

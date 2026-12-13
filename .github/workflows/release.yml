@@ -60,7 +60,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           out=android/app/build/outputs/apk
-          cp $out/phone/release/app-phone-release.apk "kepyur-$GITHUB_REF_NAME-android.apk"
-          cp $out/quest/release/app-quest-release.apk "kepyur-$GITHUB_REF_NAME-quest.apk"
-          gh release create "$GITHUB_REF_NAME" "kepyur-$GITHUB_REF_NAME-android.apk" "kepyur-$GITHUB_REF_NAME-quest.apk" \
-            --title "Kepyur $GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+          cp $out/phone/release/app-phone-release.apk "open58-$GITHUB_REF_NAME-android.apk"
+          cp $out/quest/release/app-quest-release.apk "open58-$GITHUB_REF_NAME-quest.apk"
+          gh release create "$GITHUB_REF_NAME" "open58-$GITHUB_REF_NAME-android.apk" "open58-$GITHUB_REF_NAME-quest.apk" \
+            --title "Open58 $GITHUB_REF_NAME" --notes-file notes.md --verify-tag

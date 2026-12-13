@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The AVX2+FMA (x86-64-v3) Windows build, for CPUs that have it, in build/windows-avx2/ with its own executable
 # names (kepyur-host-avx2.exe, kp_live-avx2.exe), beside the portable SSE2 build (build/windows/, build-windows.sh).
-# Kepyur-Web-AVX2.bat starts it.
+# Open58-Web-AVX2.bat starts it.
 #   scripts/build-windows-avx2.sh            build
 #   scripts/build-windows-avx2.sh clean      start from an empty build directory
 set -euo pipefail

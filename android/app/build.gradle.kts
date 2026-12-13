@@ -14,7 +14,7 @@ android {
     ndkVersion = ndkVer
 
     defaultConfig {
-        applicationId = "com.kepyur.app"
+        applicationId = "com.open58.app"
         minSdk = 29
         targetSdk = 35
         versionCode = 2

@@ -184,7 +184,7 @@ bool XrScreen::init(JavaVM* vm, jobject activity) {
     ai.applicationActivity = activity;
     XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
     ci.next = &ai;
-    strcpy(ci.applicationInfo.applicationName, "Kepyur");
+    strcpy(ci.applicationInfo.applicationName, "Open58");
     strcpy(ci.applicationInfo.engineName, "kepyur");
     ci.applicationInfo.apiVersion = XR_API_VERSION_1_0;
     ci.enabledExtensionCount = uint32_t(exts.size());
@@ -271,7 +271,7 @@ void XrScreen::Impl::make_hands() {
 void XrScreen::Impl::make_actions() {
     XrActionSetCreateInfo asi{XR_TYPE_ACTION_SET_CREATE_INFO};
     strcpy(asi.actionSetName, "kepyur");
-    strcpy(asi.localizedActionSetName, "Kepyur");
+    strcpy(asi.localizedActionSetName, "Open58");
     if (!ok(xrCreateActionSet(instance, &asi, &actions), "action set")) return;
     XrActionCreateInfo aci{XR_TYPE_ACTION_CREATE_INFO};
     aci.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;

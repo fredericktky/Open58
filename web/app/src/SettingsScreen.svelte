@@ -62,7 +62,7 @@
       </div>
     {:else}
       <h2>About</h2>
-      <div class="row"><div class="col"><div class="head"><b>Kepyur</b></div><p>Version</p></div><span class="mono">{build}</span></div>
+      <div class="row"><div class="col"><div class="head"><b>Open58</b></div><p>Version</p></div><span class="mono">{build}</span></div>
       <div class="row">
         <div class="col"><div class="head"><b>Adapter</b></div><p class="mono2">{adapter}</p></div>
         {#if app.state === AppState.RUNNING}<span class="ready"><Icon name="check" size={18} />Ready</span>{/if}

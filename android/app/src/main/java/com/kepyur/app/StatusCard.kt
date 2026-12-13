@@ -63,7 +63,7 @@ class StatusCard(ctx: Context) : FrameLayout(ctx) {
         setBackgroundColor(K.CARD_GROUND)
         isClickable = true   // eats touches so the video underneath is not poked
         addView(TextView(ctx).apply {
-            text = "Kepyur"; typeface = Fonts.sans(ctx, 600); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            text = "Open58"; typeface = Fonts.sans(ctx, 600); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(K.TEXT3); letterSpacing = 0.02f
         }, LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { leftMargin = ctx.dpi(20f); topMargin = ctx.dpi(16f) })
 

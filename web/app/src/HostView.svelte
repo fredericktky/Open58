@@ -175,7 +175,7 @@
   {#if !headerHidden}
     <header class="topbar">
       <div class="brand">
-        <span class="logo">Kepyur</span>
+        <span class="logo">Open58</span>
         <span class="host-pill">HOST{hostArch ? ` · ${hostArch}` : ''} · {feeds.length}/{MAX_FEEDS}</span>
       </div>
 

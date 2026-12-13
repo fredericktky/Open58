@@ -21,10 +21,10 @@
 #                                            (KEPYUR_HDZ_SPIKE, default ../kepyur-hd/spike)
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-PKG=com.kepyur.app
+PKG=com.open58.app
 # KEPYUR_FLAVOR=quest: the Quest build (its activity is QuestActivity)
 FLAVOR=${KEPYUR_FLAVOR:-phone}
-ACT=$([ "$FLAVOR" = quest ] && echo .QuestActivity || echo .MainActivity)
+ACT=$([ "$FLAVOR" = quest ] && echo com.kepyur.app.QuestActivity || echo com.kepyur.app.MainActivity)
 APP_LOG=/sdcard/Android/data/$PKG/files/kepyur.log
 
 # Wireless debugging often lists the phone twice (mDNS name + ip:port): pick one unless ANDROID_SERIAL says
@@ -156,7 +156,7 @@ case "${1:-}" in
     adb logcat -c || true
     adb shell am force-stop $PKG
     adb shell am start -n $PKG/$ACT --es mode usbtest
-    echo "Running the USB test (~2.5 min). If the phone asks to allow kepyur to use the adapter, tap OK"
+    echo "Running the USB test (~2.5 min). If the phone asks to allow Open58 to use the adapter, tap OK"
     echo "(tick 'always' if offered). Keep the VTX powered on R4 if you can: decoding starts after the test."
     for i in $(seq 1 40); do
       sleep 5

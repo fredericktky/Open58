@@ -50,7 +50,7 @@ eye on your own quad, with no goggles and no receiver module.
 | Other RTL8812BU adapters with Realtek's own ID | `0bda:b812` | Should work, untested |
 
 Have another USB 3 adapter that [devourer](https://github.com/OpenIPC/devourer) supports? It can be supported
-too: [open an issue](https://github.com/gilankpam/kepyur/issues) with the adapter's name and USB ID.
+too: [open an issue](https://github.com/fredericktky/Open58/issues) with the adapter's name and USB ID.
 
 ## Get it
 
@@ -59,11 +59,11 @@ Download from Open58's [Releases page](https://github.com/fredericktky/Open58/re
 
 - `open58-android.apk` for Android phones
 - `open58-quest.apk` for the Meta Quest 3 / 3S (sideload it with developer mode on)
-- `open58-windows.zip` for Windows PCs: unzip it and double-click `Kepyur-Web.bat` or `Kepyur-Web-AVX2.bat` (see
+- `open58-windows.zip` for Windows PCs: unzip it and double-click `Open58-Web.bat` or `Open58-Web-AVX2.bat` (see
   [Windows app](#windows-app))
 
-They are built from `main` on every push and replaced each time. The APKs are debug builds of the same app as
-Kepyur's, so if Kepyur is installed, uninstall it first. Kepyur's own signed releases are on
+They are built from `main` on every push and replaced each time. Open58 uses its own app ID (`com.open58.app`), so it
+can be installed alongside Kepyur. Kepyur's own signed releases are on
 [its Releases page](https://github.com/gilankpam/kepyur/releases). See what changed in the [changelog](CHANGELOG.md).
 
 On the Quest, open the channel list and settings by pinching with your left hand, palm toward you, or by
@@ -105,9 +105,9 @@ browser cannot, and watches several adapters at once.
 
   | File | What it starts | Use it when |
   |---|---|---|
-  | `Kepyur-Web.bat` | `kepyur-host.exe`, the standard build, and the 1-4 feed view in your browser | Start here. Runs on any 64-bit Intel or AMD CPU. |
-  | `Kepyur-Web-AVX2.bat` | `kepyur-host-avx2.exe`, the same app built for newer CPUs (AVX2+FMA) | Your CPU is an Intel Haswell / AMD Ryzen or newer (about 2013 on): it can decode a little faster. If it closes at once, your CPU lacks AVX2: use `Kepyur-Web.bat`. |
-  | `Kepyur.bat` | A console menu around `kp_live.exe` | Scanning or watching one channel without the browser (needs ffplay). |
+  | `Open58-Web.bat` | `kepyur-host.exe`, the standard build, and the 1-4 feed view in your browser | Start here. Runs on any 64-bit Intel or AMD CPU. |
+  | `Open58-Web-AVX2.bat` | `kepyur-host-avx2.exe`, the same app built for newer CPUs (AVX2+FMA) | Your CPU is an Intel Haswell / AMD Ryzen or newer (about 2013 on): it can decode a little faster. If it closes at once, your CPU lacks AVX2: use `Open58-Web.bat`. |
+  | `Open58.bat` | A console menu around `kp_live.exe` | Scanning or watching one channel without the browser (needs ffplay). |
 
   Every build keeps the app off CPUs 0 and 1, where Windows runs the USB driver, so the adapter's stream is not
   starved. To compare without it, set `KEPYUR_ALL_CORES=1` before starting.

@@ -1,5 +1,5 @@
-# Kepyur on Windows: a menu around kp_live (build/windows, scripts/build-windows.sh) and watch.cmd.
-# Started by Kepyur.bat in the repository's top folder (double-click it). Windows PowerShell 5.1 or newer.
+# Open58 on Windows: a menu around kp_live (build/windows, scripts/build-windows.sh) and watch.cmd.
+# Started by Open58.bat in the repository's top folder (double-click it). Windows PowerShell 5.1 or newer.
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $exe = Join-Path $root 'build\windows\kp_live.exe'
@@ -28,7 +28,7 @@ function Stop-WithMessage($text) {
 }
 
 if (-not (Test-Path $exe)) {
-  Stop-WithMessage "kp_live.exe is not built yet. In Git Bash, in the kepyur folder, run: scripts/build-windows.sh"
+  Stop-WithMessage "kp_live.exe is not built yet. In Git Bash, in the Open58 folder, run: scripts/build-windows.sh"
 }
 if (-not (Get-Command ffplay -ErrorAction SilentlyContinue)) {
   Stop-WithMessage "ffplay is missing. Install it with: winget install Gyan.FFmpeg.Essentials (then open this again)"
@@ -355,7 +355,7 @@ function Start-StreamTest($adapters) {
 while ($true) {
   $adapters = Get-Adapters
   Write-Host ''
-  Write-Host '=== Kepyur ===' -ForegroundColor Cyan
+  Write-Host '=== Open58 ===' -ForegroundColor Cyan
   Show-Adapters $adapters
   Write-Host ''
   Write-Host '  1. Scan for video (analog and HDZero), then pick one'
@@ -366,7 +366,7 @@ while ($true) {
   if ($last) { Write-Host "  4. Watch again: $last" }
   Write-Host '  5. Multi-adapter: open one window per adapter (ffplay)'
   Write-Host '  6. Stream test (40 / 20 MS/s, one or all adapters)'
-  Write-Host '  W. Web UI (1-4 feeds in one browser window via kepyur-host)'
+  Write-Host '  W. Web UI (1-4 feeds in one browser window)'
   Write-Host '  R. Refresh adapter list'
   Write-Host '  Q. Quit'
   $c = (Read-Host 'Choose').Trim().ToUpper()
@@ -394,7 +394,7 @@ while ($true) {
         Write-Host 'Web UI is not built yet. In web\app, run: npm ci && npm run build' -ForegroundColor Red
       } else {
         Write-Host ''
-        Write-Host 'Starting kepyur-host (Ctrl+C to stop)...' -ForegroundColor Green
+        Write-Host 'Starting Open58 host (Ctrl+C to stop)...' -ForegroundColor Green
         & $hostExe --site $webSite --open
       }
     }

@@ -34,7 +34,7 @@
             android:name=".QuestMenuActivity"
             android:exported="false"
             android:resizeableActivity="true"
-            android:taskAffinity="com.kepyur.app.menu"
+            android:taskAffinity="${applicationId}.menu"
             android:theme="@style/Theme.Kepyur"
             android:configChanges="density|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode">
             <layout android:defaultWidth="900dp" android:defaultHeight="600dp" />

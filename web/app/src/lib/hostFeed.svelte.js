@@ -352,7 +352,7 @@ export function createHostFeed(adapter, slotIndex) {
         rejectPending('connection closed');
         if (!destroyed && feed.state !== 'closed') {
           feed.state = 'error';
-          feed.error = 'connection to kepyur-host closed';
+          feed.error = 'connection to Open58 host closed';
         }
       };
       feed.state = 'opening';

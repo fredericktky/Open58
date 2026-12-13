@@ -22,12 +22,12 @@
 
   const card = $derived.by(() => {
     if (mode === 'no-usb') return { icon: 'warning', tone: Tone.CAUTION, title: 'Use Chrome or Edge',
-      body: 'kepyur needs Chrome or Edge on a computer: this browser cannot reach USB devices (WebUSB).', buttons: [] };
-    if (mode === 'unsupported' || (mode === 'prepare' && slow)) return { icon: 'warning', tone: Tone.CAUTION, title: 'kepyur could not set itself up',
-      body: 'This browser would not let kepyur install its offline copy, which the receiver needs. Use a normal (not private) Chrome or Edge window with site data allowed, then reload.',
+      body: 'Open58 needs Chrome or Edge on a computer: this browser cannot reach USB devices (WebUSB).', buttons: [] };
+    if (mode === 'unsupported' || (mode === 'prepare' && slow)) return { icon: 'warning', tone: Tone.CAUTION, title: 'Open58 could not set itself up',
+      body: 'This browser would not let Open58 install its offline copy, which the receiver needs. Use a normal (not private) Chrome or Edge window with site data allowed, then reload.',
       buttons: [{ label: 'Reload', icon: 'refresh', primary: true, onclick: () => location.reload() }] };
-    if (mode === 'prepare') return { icon: 'pulse', tone: Tone.ACCENT, ring: true, title: 'Getting kepyur ready…',
-      body: 'The first visit saves kepyur on this computer, so it also works offline. This takes a few seconds.', buttons: [] };
+    if (mode === 'prepare') return { icon: 'pulse', tone: Tone.ACCENT, ring: true, title: 'Getting Open58 ready…',
+      body: 'The first visit saves Open58 on this computer, so it also works offline. This takes a few seconds.', buttons: [] };
     switch (app.state) {
       case AppState.SWITCHING: return { icon: 'usb', tone: Tone.ACCENT, ring: true, title: 'Switching the adapter to USB 3…',
         body: 'The adapter disconnects and reconnects once. Leave it plugged in.', buttons: [] };
@@ -48,7 +48,7 @@
 </script>
 
 <div class="card" role="alert" aria-live="polite">
-  <span class="brand">Kepyur</span>
+  <span class="brand">Open58</span>
   <div class="col" style:--c={toneVar(card.tone)}>
     <div class="disc" class:ring={card.ring}><Icon name={card.icon} size={28} /></div>
     <h2>{card.title}</h2>

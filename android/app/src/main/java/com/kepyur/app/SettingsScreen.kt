@@ -202,7 +202,7 @@ class SettingsScreen(ctx: Context, private val prefs: Prefs, version: String, pr
     }
 
     private fun about(version: String) = page("About", null).apply {
-        rowLine(row("Kepyur", null, "Version", label(context, version, 15f, 600, K.TEXT2, mono = true)))
+        rowLine(row("Open58", null, "Version", label(context, version, 15f, 600, K.TEXT2, mono = true)))
         rowLine(row("Adapter", null, "", ready, adapterText))
         val devBody = LinearLayout(context).apply {
             orientation = VERTICAL; visibility = View.GONE

@@ -26,4 +26,4 @@ shift
 goto more
 :run
 if not exist "%KP_LIVE%" (echo kp_live.exe is not built: run scripts/build-windows.sh in Git Bash & exit /b 1)
-"%KP_LIVE%" --watch %MHZ% --kind %KIND% --auto-usb3 --frames%EXTRA% | ffplay -hide_banner -loglevel error -window_title "kepyur %MHZ% MHz %KIND%%PORT_TAG%" -f rawvideo -pixel_format rgb0 -video_size %SIZE% -framerate 60 -fflags nobuffer -flags low_delay -i -
+"%KP_LIVE%" --watch %MHZ% --kind %KIND% --auto-usb3 --frames%EXTRA% | ffplay -hide_banner -loglevel error -window_title "Open58 %MHZ% MHz %KIND%%PORT_TAG%" -f rawvideo -pixel_format rgb0 -video_size %SIZE% -framerate 60 -fflags nobuffer -flags low_delay -i -

@@ -96,7 +96,7 @@ open class MainActivity : Activity() {
     private var watchingKind = Native.ANALOG
     private lateinit var osd: OsdView
 
-    private val permAction = "com.kepyur.app.USB_PERMISSION"
+    private val permAction get() = "$packageName.USB_PERMISSION"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -353,7 +353,7 @@ open class MainActivity : Activity() {
             if (ok) {
                 state = AppState.NO_ADAPTER
                 connect()
-            } else fail("Permission was denied", "Kepyur needs the adapter to receive video. Try again and tap Allow when Android asks.", "USB permission denied")
+            } else fail("Permission was denied", "Open58 needs the adapter to receive video. Try again and tap Allow when Android asks.", "USB permission denied")
         }
     }
 
@@ -490,8 +490,8 @@ open class MainActivity : Activity() {
         when (s) {
             AppState.NO_ADAPTER -> showCard(CardSpec(R.drawable.ic_usb, Tone.TEXT, false, "Plug in the adapter",
                 "Connect the TP-Link Archer T4U v3 to your phone's USB-C port with a USB 3 OTG cable.", "Waiting for the adapter…", emptyList()))
-            AppState.PERMISSION -> showCard(CardSpec(R.drawable.ic_permission, Tone.TEXT, false, "Allow Kepyur to use the adapter",
-                "Android will ask for permission. Tap Allow, and tick \u201cAlways open Kepyur\u201d to skip this next time.", null,
+            AppState.PERMISSION -> showCard(CardSpec(R.drawable.ic_permission, Tone.TEXT, false, "Allow Open58 to use the adapter",
+                "Android will ask for permission. Tap Allow, and tick \u201cAlways open Open58\u201d to skip this next time.", null,
                 listOf({ c: Context -> primaryButton(c, "Ask again") { connect() } })))
             AppState.SWITCHING -> showCard(CardSpec(R.drawable.ic_usb, Tone.ACCENT, true, "Switching the adapter to USB 3…",
                 "The adapter disconnects and reconnects once. Leave it plugged in.", null, emptyList()))
@@ -519,7 +519,7 @@ open class MainActivity : Activity() {
     internal fun copyDetails(ctx: Context) {
         val log = getExternalFilesDir(null)!!.absolutePath + "/kepyur.log"
         (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager)
-            .setPrimaryClip(ClipData.newPlainText("Kepyur details", "$errorTitle\n$errorDetail\nlog: $log"))
+            .setPrimaryClip(ClipData.newPlainText("Open58 details", "$errorTitle\n$errorDetail\nlog: $log"))
         Toast.makeText(ctx, "Copied", Toast.LENGTH_SHORT).show()
     }
 
