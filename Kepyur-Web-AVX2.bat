@@ -1,5 +1,6 @@
 @echo off
-rem Double-click to start the optional AVX2+FMA build (kepyur-host-avx2.exe) for A/B cross-testing against Kepyur-Web.bat.
+rem Double-click to start the AVX2+FMA build (kepyur-host-avx2.exe): a little faster than Kepyur-Web.bat, but only for
+rem CPUs with AVX2 (Intel Haswell / AMD Ryzen and newer, about 2013 on). If it closes at once, use Kepyur-Web.bat.
 title Kepyur Web (AVX2+FMA)
 setlocal
 set "HOST=%~dp0build\windows-avx2\kepyur-host-avx2.exe"
@@ -18,6 +19,6 @@ echo Starting Kepyur Host AVX2+FMA (close this window or press Ctrl+C to stop)..
 "%HOST%" --site "%SITE%" --open
 if errorlevel 1 (
   echo.
-  echo kepyur-host-avx2 exited with an error.
+  echo kepyur-host-avx2 exited with an error. If your CPU has no AVX2, use Kepyur-Web.bat instead.
   pause
 )

@@ -1,5 +1,5 @@
-# Build the phone and Quest debug APKs on every push to main and publish them as the rolling "main" pre-release
-# (tag main-latest, replaced each time). Versioned releases: release.yml.
+# Build the phone and Quest debug APKs and the Windows app on every push to main and publish them as the rolling
+# "main" pre-release (tag main-latest, replaced each time). Versioned releases: release.yml.
 name: android
 
 on:
@@ -44,20 +44,87 @@ jobs:
       - name: Build
         run: nix-shell --run "cd android && gradle --no-daemon -q assemblePhoneDebug assembleQuestDebug"
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: |
+            android/app/build/outputs/apk/phone/debug/app-phone-debug.apk
+            android/app/build/outputs/apk/quest/debug/app-quest-debug.apk
+
+  # The Windows app: kepyur-host and the tools, cross-built in Docker (scripts/build-windows.sh), and the web UI it
+  # serves. Zipped in the repo's own layout, so the .bat launchers find build\windows and build\web\site as they
+  # do in a checkout.
+  windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Submodules
+        run: |
+          git submodule update --init third_party/libusb third_party/wifi-sdr
+          git -C third_party/wifi-sdr submodule update --init external/devourer
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/app/package-lock.json
+
+      - name: Build the web UI
+        run: cd web/app && npm ci && npm run build
+
+      # after the web UI: the build runs as root in Docker, and leaves build/ root's
+      - name: Build the executables
+        run: scripts/build-windows.sh
+
+      # the same, for CPUs with AVX2+FMA (Kepyur-Web-AVX2.bat)
+      - name: Build the AVX2 executables
+        run: scripts/build-windows-avx2.sh
+
+      - name: Package
+        run: |
+          d=open58-windows
+          mkdir -p $d/build/windows $d/build/windows-avx2 $d/build/web $d/scripts/windows
+          cp build/windows/{kepyur-host,kp_live,wsdr_usbmode,hdz_replay}.exe $d/build/windows/
+          cp build/windows-avx2/{kepyur-host-avx2,kp_live-avx2}.exe $d/build/windows-avx2/
+          cp -r build/web/site $d/build/web/
+          cp scripts/windows/{kepyur.ps1,watch.cmd,hdz-debug.ps1} $d/scripts/windows/
+          cp Kepyur-Web.bat Kepyur-Web-AVX2.bat Kepyur.bat LICENSE THIRD_PARTY_NOTICES.md $d/
+          zip -qr open58-windows.zip $d
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: open58-windows.zip
+
+  release:
+    needs: [apk, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+
       - name: Publish the main release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp android/app/build/outputs/apk/phone/debug/app-phone-debug.apk kepyur-main.apk
-          cp android/app/build/outputs/apk/quest/debug/app-quest-debug.apk kepyur-main-quest.apk
+          cp out/apk/phone/debug/app-phone-debug.apk open58-android.apk
+          cp out/apk/quest/debug/app-quest-debug.apk open58-quest.apk
+          cp out/windows/open58-windows.zip .
           short=$(git rev-parse --short HEAD)
           {
-            echo "Debug APKs built from \`main\` at ${short}:"
+            echo "Built from \`main\` at ${short}:"
             echo
             git log -1 --format='%s'
             echo
-            echo "Rolling build, replaced on every push to main. Install: \`adb install -r kepyur-main.apk\` (phone) or \`kepyur-main-quest.apk\` (Quest)."
+            echo "Rolling build, replaced on every push to main."
+            echo
+            echo "- \`open58-android.apk\`, \`open58-quest.apk\`: debug APKs (uninstall Kepyur first). Install: \`adb install -r open58-android.apk\`."
+            echo "- \`open58-windows.zip\`: the Windows app. Unzip, swap the adapter's driver for WinUSB once with Zadig, double-click \`Kepyur-Web.bat\` (or \`Kepyur-Web-AVX2.bat\` on a CPU with AVX2)."
           } > notes.md
           gh release delete main-latest --yes --cleanup-tag || true
-          gh release create main-latest kepyur-main.apk kepyur-main-quest.apk --prerelease --target "$GITHUB_SHA" \
-            --title "main (${short})" --notes-file notes.md
+          gh release create main-latest open58-android.apk open58-quest.apk open58-windows.zip --prerelease \
+            --target "$GITHUB_SHA" --title "Open58 main (${short})" --notes-file notes.md

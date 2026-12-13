@@ -3,8 +3,8 @@
 **Watch FPV video on your phone, Meta Quest or Windows PC, analog and HDZero, with a USB Wi-Fi adapter.**
 
 Open58 is a fork of [Kepyur](https://github.com/gilankpam/kepyur) by gilankpam. It adds a native Windows app that
-watches up to four adapters at once (see [Windows app](#windows-app)). The Android, Quest and web versions are
-Kepyur's: the downloads and the web version below are its releases.
+watches up to four adapters at once (see [Windows app](#windows-app)). The Android and Quest apps
+below are built from this fork (see [Get it](#get-it)); the web version is Kepyur's.
 
 ![Scanning: live HDZero video on the left, the channels found so far on the right](docs/scanning.jpg)
 
@@ -54,12 +54,17 @@ too: [open an issue](https://github.com/gilankpam/kepyur/issues) with the adapte
 
 ## Get it
 
-Download the latest APK from the [Releases page](https://github.com/gilankpam/kepyur/releases):
+Download from Open58's [Releases page](https://github.com/fredericktky/Open58/releases), under the
+**Open58 main** pre-release:
 
-- `kepyur-vX.Y.Z-android.apk` for Android phones
-- `kepyur-vX.Y.Z-quest.apk` for the Meta Quest 3 / 3S (sideload it with developer mode on)
+- `open58-android.apk` for Android phones
+- `open58-quest.apk` for the Meta Quest 3 / 3S (sideload it with developer mode on)
+- `open58-windows.zip` for Windows PCs: unzip it and double-click `Kepyur-Web.bat` or `Kepyur-Web-AVX2.bat` (see
+  [Windows app](#windows-app))
 
-Newer releases install over older ones. See what changed in the [changelog](CHANGELOG.md).
+They are built from `main` on every push and replaced each time. The APKs are debug builds of the same app as
+Kepyur's, so if Kepyur is installed, uninstall it first. Kepyur's own signed releases are on
+[its Releases page](https://github.com/gilankpam/kepyur/releases). See what changed in the [changelog](CHANGELOG.md).
 
 On the Quest, open the channel list and settings by pinching with your left hand, palm toward you, or by
 pressing the left controller's ≡ button.
@@ -92,9 +97,20 @@ Settings and the readout.
 A native Windows build that drives the adapters directly through WinUSB. It reaches the full 40 MS/s that the
 browser cannot, and watches several adapters at once.
 
-- **Build:** run `scripts/build-windows.sh` in Git Bash (needs Docker), then `npm ci && npm run build` in `web/app`.
-- **Run:** double-click `Kepyur-Web.bat`. It starts `kepyur-host.exe` and opens the 1-4 feed view in your browser.
-  `Kepyur.bat` scans or watches one channel from a console window instead.
+- **Download:** `open58-windows.zip` from the [Releases page](https://github.com/fredericktky/Open58/releases), and
+  unzip it anywhere. Or build it yourself: run `scripts/build-windows.sh` (and `scripts/build-windows-avx2.sh` for the
+  AVX2 build) in Git Bash (needs Docker), then
+  `npm ci && npm run build` in `web/app`.
+- **Run:** double-click one of the `.bat` files (close one before starting another: they all want the adapters):
+
+  | File | What it starts | Use it when |
+  |---|---|---|
+  | `Kepyur-Web.bat` | `kepyur-host.exe`, the standard build, and the 1-4 feed view in your browser | Start here. Runs on any 64-bit Intel or AMD CPU. |
+  | `Kepyur-Web-AVX2.bat` | `kepyur-host-avx2.exe`, the same app built for newer CPUs (AVX2+FMA) | Your CPU is an Intel Haswell / AMD Ryzen or newer (about 2013 on): it can decode a little faster. If it closes at once, your CPU lacks AVX2: use `Kepyur-Web.bat`. |
+  | `Kepyur.bat` | A console menu around `kp_live.exe` | Scanning or watching one channel without the browser (needs ffplay). |
+
+  Every build keeps the app off CPUs 0 and 1, where Windows runs the USB driver, so the adapter's stream is not
+  starved. To compare without it, set `KEPYUR_ALL_CORES=1` before starting.
 - **Driver:** swap the adapter's driver for WinUSB once with [Zadig](https://zadig.akeo.ie/) (steps under
   [Web version](#web-version)).
 - **Details:** [several adapters](docs/WINDOWS-MULTI-ADAPTER.md), [USB power saving](docs/WINDOWS-USB-POWER.md)
