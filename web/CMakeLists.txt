@@ -34,7 +34,8 @@ set(LIBUSB_PREFIX "" CACHE PATH "where web/libusb installed libusb-1.0.a")
 # usb_abort.cpp: WebUSB cannot cancel a transfer; a stopped stream's reads are aborted instead (--wrap)
 # both systems; WebUSB carries 40 MS/s (steady on macOS, not on every host: analog falls back to 20 by itself)
 add_executable(kepyur kepyur_web.cpp usb_abort.cpp ${ROOT}/native/radio/radio.cpp ${ROOT}/native/radio/watch_analog.cpp
-  ${ROOT}/native/radio/watch_hdz.cpp ${ROOT}/native/radio/rules.cpp ${ROOT}/native/radio/cores.cpp
+  ${ROOT}/native/radio/watch_hdz.cpp ${ROOT}/native/radio/rules.cpp ${ROOT}/native/radio/analog_gain.cpp
+  ${ROOT}/native/radio/cores.cpp
   ${ROOT}/native/radio/blind_spot_repair.cpp)
 target_include_directories(kepyur PRIVATE ${ROOT}/native/radio)
 target_compile_options(kepyur PRIVATE -O2 -Wall)

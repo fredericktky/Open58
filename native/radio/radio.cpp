@@ -170,10 +170,10 @@ void Radio::start_stream() {
     static const std::vector<uint8_t> zeros(wsdr::Stream8822b::kBankSamples * 8);
     if (m.gap && m.gap <= kGapFill)
       for (uint32_t g = m.gap; g && n <= zeros.size(); g--)
-        on_bank(zeros.data(), n, m.seq - g, m.gen, m.fs, m.centre_hz, m.shift_hz, true);
+        on_bank(zeros.data(), n, m.seq - g, m.gen, m.fs, m.centre_hz, m.shift_hz, -1, true);
     // a stale bank (BankMeta::stale) partly holds an older bank and the chip's own words: zeros too, as for a gap
     const bool stale = m.stale && n <= zeros.size();
-    on_bank(stale ? zeros.data() : b, n, m.seq, m.gen, m.fs, m.centre_hz, m.shift_hz, stale);
+    on_bank(stale ? zeros.data() : b, n, m.seq, m.gen, m.fs, m.centre_hz, m.shift_hz, m.gain_db, stale);
   });
 }
 
@@ -232,7 +232,7 @@ void Radio::close() {
 }
 
 // Receiver stream thread: copy only.
-void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, double fs, double centre, double shift,
+void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, double fs, double centre, double shift, double gain_db,
                     bool hole) {
   thread_local bool boosted = false;
   if (!boosted) {
@@ -265,7 +265,7 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
       _q.pop_front();
       _dropped++;
     }
-    _q.push_back(Bank{std::move(v), seq, gen, fs, centre, shift, t_now, hole});
+    _q.push_back(Bank{std::move(v), seq, gen, fs, centre, shift, gain_db, t_now, hole});
   }
   _banks++;
   _qcv.notify_one();
@@ -283,7 +283,8 @@ void Radio::tune(double hz, int rate_sel, Kind kind) {
     if (!s.agc)
       s.gain_db = _gain_db < kGainAuto ? _gain_db
                   : kind == Kind::Hdz ? _agc.gain()
-                  : _mode == Mode::Watch ? _again.gain() : AnalogGain::kHigh;
+                  : _mode == Mode::Watch ? std::min(_again.picked_db(), _gain_max > 0 ? _gain_max : 99.0)
+                                           : AnalogGain::kScan;
     _gain_now = s.agc ? -1 : s.gain_db;
   }
   KP_LOGD("radio: tune %.0f MHz at %.0f MS/s (%s)", hz / 1e6, wsdr::Receiver::rate_of(rate_sel) / 1e6,

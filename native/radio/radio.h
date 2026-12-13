@@ -21,6 +21,7 @@
 #include <thread>
 #include <vector>
 
+#include "analog_gain.h"
 #include "combine.h"
 #include "blind_spot_repair.h"
 #include "rules.h"
@@ -79,10 +80,8 @@ public:
   // Debug, analog: the rate watch uses (2 = 20 MS/s, the default; 1 = 40 MS/s); takes effect on the next
   // watch(). Also clears a 20 MS/s fallback. HDZero sets its rate from the format.
   void set_watch_rate(int rate_sel);
-#if KP_HDZ
-#endif
-  // Gain from the next tune on. >= kGainAuto (the default): each system's own way, analog a fixed gain that
-  // goes down while the stream is clipped (rules.h AnalogGain), HDZero following the signal level from
+  // Gain from the next tune on. >= kGainAuto (the default): each system's own way, analog one of 30, 15 or
+  // 0 dB by the stream's level (analog_gain.h AnalogGain), HDZero following the signal level from
   // kGainStart (rules.h GainControl); the chip's AGC steps upset both. 0 .. 49: fixed, dB, both systems.
   // < 0: the chip's AGC for both (debug).
   static constexpr double kGainAuto = 999, kGainStart = 12;
@@ -163,6 +162,7 @@ private:
     uint64_t seq;
     uint32_t gen;
     double fs, centre_hz, shift_hz;
+    double gain_db;       // the chip's stamp: the gain it was taken at (BankMeta::gain_db; < 0: none)
     Clock::time_point t;  // when it arrived
     bool hole = false;    // zeros in place of a bank the stream lost (or a stale one): no signal in it
   };
@@ -174,7 +174,7 @@ private:
 
   // ---- shared (radio.cpp) ----
   void dsp_loop();
-  void on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, double fs, double centre, double shift,
+  void on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, double fs, double centre, double shift, double gain_db,
                bool hole = false);
   void tune(double hz, int rate_sel, Kind kind);
   void handle_scan(Bank &b);
@@ -257,6 +257,7 @@ private:
   uint32_t _gen_seen = ~0u;  // the stream the watch last had a bank of (~0: none, a reopen sets it so)
   GainControl _agc;          // HDZero's gain follower (here: tune() reads it)
   AnalogGain _again;         // an analog watch's gain on Auto (tune() reads it too)
+  StampedGain _stamps;       // the gain each watched bank was taken at (DSP thread)
   BlindSpotRepair _repair;   // analog: the adapter's DC filter undone, ahead of the combiner (DSP thread)
   // scan
   std::vector<ScanStep> _plan;
@@ -291,7 +292,7 @@ private:
   void on_frame(const Frame &f);
   bool watch_fault(double hz);
   void measure_snr(const std::vector<cf> &iq, double fs);
-  void watch_gain_analog();  // DSP thread: Auto gain, from the bank just unpacked
+  double watch_gain_analog(const Bank &b);  // DSP thread: Auto gain from the bank just unpacked; the gain it was taken at
   void scan_analog(Bank &b);
   void scan_analog_done();
   void unpack(const Bank &b, std::vector<cf> &out, std::vector<cf> *out_b = nullptr);

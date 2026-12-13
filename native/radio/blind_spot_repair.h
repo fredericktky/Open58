@@ -8,8 +8,8 @@
 //  - A new stream (another carrier or rate, a watch started again) has the stages start afresh. What they have
 //    measured of the adapter, its time constant at each gain, stays: they are the process's, like the Radio.
 //  - The gain. The chip's filter is not as long at every gain, and each stage keeps what it measured at each one
-//    (DcRestore::at_gain). They are told the gain the receiver was last given, a few milliseconds before the chip
-//    has it (gain_control.h), whether they are at work or not.
+//    (DcRestore::at_gain). They are told the gain each bank was taken at, as the chip stamps it (StampedGain,
+//    analog_gain.h; with no stamp, the gain last asked), whether they are at work or not.
 //  - The log, every kLookMs while at work, by path A's stage: the time constant, once a measurement has moved it
 //    by a twentieth; the chip's gain stepping (its own control, KP_APP_GAIN=0: the stage stands aside meanwhile)
 //    and keeping still again; and a signal too strong for the adapter: over half of the samples clipped since the

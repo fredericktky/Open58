@@ -28,7 +28,7 @@ void Radio::reset_analog() {
 // has missed (at 40 a phone drawing by GPU was late 50 times a minute, 2026-12-03). 40 MS/s is the debug rate
 // (set_watch_rate), with its fallback to 20 (watch_fault). Both on a 40 MHz channel: at 20 MHz width the OFDM
 // CCA/AGC froze the LA in 120-sample runs (wifi-sdr RxSettings::wide). At 20 MS/s wifi-sdr gives the stream the
-// chip's 20 MHz receive filter, but only at a fixed gain (Auto is one: rules.h AnalogGain); with the chip's own
+// chip's 20 MHz receive filter, but only at a fixed gain (Auto is one: analog_gain.h AnalogGain); with the chip's own
 // gain control (set_gain < 0) it has the 40 MHz one, and what lies 10 to 20 MHz from the centre folds into the
 // stream (found by fpvDROID, 2026-12-08: 2 dB on a weak signal; wifi-sdr #39). Until 2026-12-09 every 20 MS/s
 // watch had the 40 MHz filter, whatever these comments said.
@@ -94,24 +94,39 @@ bool Radio::watch_fault(double hz) {
   return true;
 }
 
-// Auto gain (rules.h AnalogGain): the watched stream read for clipping, both antennas when both are in use (they
-// share the gain). A change goes to the receiver as the gain alone, which the stream applies while it runs.
-void Radio::watch_gain_analog() {
+// Auto gain (analog_gain.h AnalogGain, fpvDROID's rule): the watched stream read for its level, both antennas when
+// both are in use (they share the gain; the stronger decides), from the banks the chip stamped with the app's pick.
+// A change goes to the receiver as the gain alone, which the stream applies while it runs. Banks of zeros in place
+// of lost or stale ones are not read (they would read as a stream that collapsed). Returns the gain the bank was
+// taken at, for Blind spot repair: its stamp, or with none to go by the gain last asked.
+double Radio::watch_gain_analog(const Bank &b) {
+  double asked;
+  bool automatic;
   {
     std::lock_guard<std::mutex> l(_m);
-    if (_gain_db < kGainAuto || _gain_max <= 0) return;  // by hand, the chip's own, or no gain range (the simulator)
+    asked = _gain_now;
+    automatic = _gain_db >= kGainAuto && _gain_max > 0;  // not by hand, nor the chip's own, and a gain range (not the simulator)
   }
+  const double at_db = _stamps.of(b.gain_db, b.gen, asked);
+  if (!automatic || b.hole) return at_db >= 0 ? at_db : asked;
   const int64_t t = now_ms();
-  bool changed = _again.watch(_iq.data(), _iq.size(), t);
-  if (!changed && _combiner) changed = _again.watch(_iq_b.data(), _iq_b.size(), t);
-  if (!changed) return;
+  AnalogGain::Looked la, lb;
+  AnalogGain::look(_iq.data(), _iq.size(), la);
+  if (_combiner) AnalogGain::look(_iq_b.data(), _iq_b.size(), lb);
+  _again.stream_is(b.fs, b.shift_hz);
+  if (!_again.watch(la, _combiner ? &lb : nullptr, at_db, t)) return at_db >= 0 ? at_db : asked;
   wsdr::RxSettings s = _rx->settings();
-  s.gain_db = _again.gain();
+  s.gain_db = std::min(_again.picked_db(), _gain_max);
   _rx->set(s);
-  KP_LOGI("radio: gain to %.0f dB: the stream %s (shape %+.3f off round, size %.0f counts)", s.gain_db,
-          s.gain_db < AnalogGain::kHigh ? "is clipped" : "has room again", _again.shape(), _again.size());
+  if (_again.held())
+    KP_LOGI("radio: gain to %.0f dB, held there: %.0f MS/s with the carrier %.1f MHz off the stream's centre", s.gain_db,
+            b.fs / 1e6, b.shift_hz / 1e6);
+  else
+    KP_LOGI("radio: gain to %.0f dB: the stream %s (size %.0f counts)", s.gain_db,
+            s.gain_db < asked ? "is at the receiver's ceiling" : "has room for more", _again.size());
   std::lock_guard<std::mutex> l(_m);
   _gain_now = s.gain_db;
+  return at_db >= 0 ? at_db : asked;
 }
 
 void Radio::measure_snr(const std::vector<cf> &iq, double fs) {
@@ -169,7 +184,7 @@ void Radio::watch_analog(Bank &b) {
   }
   _gen_seen = b.gen;
   unpack(b, _iq, _combiner ? &_iq_b : nullptr);
-  watch_gain_analog();
+  const double bank_gain = watch_gain_analog(b);
   // Debug recording: the watched IQ as int16 (LA value << 4, as wsdr_probe writes .cs16), whole banks, each
   // antenna as it came (B not delayed: kp_replay --b lines it up itself).
   if (const size_t ns = record_begin(b, _iq.size(), _combiner != nullptr)) {
@@ -185,14 +200,7 @@ void Radio::watch_analog(Bank &b) {
     if (_rec_b) write(_iq_b, _rec_b);
     record_wrote(ns);
   }
-  {
-    double gain;
-    {
-      std::lock_guard<std::mutex> l(_m);
-      gain = _gain_now;
-    }
-    _repair.bank({b.fs, b.shift_hz, gain}, now_ms(), _iq, _combiner ? &_iq_b : nullptr);
-  }
+  _repair.bank({b.fs, b.shift_hz, bank_gain}, now_ms(), _iq, _combiner ? &_iq_b : nullptr);
   if (_combiner) {
     _combiner->process(_iq.data(), _iq_b.data(), _iq.size());
     if (_ant_active >= 0) _ant_active = _combiner->selected();

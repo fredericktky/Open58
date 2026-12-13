@@ -10,6 +10,11 @@ Not yet run on a phone, a Quest or an adapter:
 - **Analog: Auto gain no longer uses the chip's own gain control**, which stepped the gain thousands of times a
   second on FM video (black streaks on a middling signal). Auto is now a fixed gain that drops only while a
   transmitter is close enough to overload the adapter. fpvDROID's.
+- **Analog: a clear picture on a weak signal where there was snow.** Auto gain now starts every channel at 30 dB
+  instead of 15 (about 6 dB less receiver noise, measured by fpvDROID), goes back up within a few hundredths of a
+  second when the signal drops (a quad behind a wall), and steps down to 15 or 0 dB only after a second at the
+  adapter's ceiling. At 40 MS/s with the carrier tuned off centre it stays at 30 dB. Scans keep 15 dB.
+  fpvDROID's rule (#95), not yet measured on kepyur's adapters.
 - **Analog: fainter stripes after each sync and trails after OSD letters are gone** (the adapter's own DC
   filter is undone: fpvDROID's Blind spot repair).
 - **Analog: no more grey flicker after a VTX power cycle** that only a channel change cleared (a signal locked

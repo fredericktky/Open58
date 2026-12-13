@@ -235,45 +235,8 @@ static void test_gain_control() {
   assert(none.update(1e4) == 0);
 }
 
-// A carrier of `size` counts turning through every phase, cut off at +-limit as the chip's converter does.
-static std::vector<std::complex<float>> carrier(float size, float limit) {
-  std::vector<std::complex<float>> v(8192);
-  for (size_t i = 0; i < v.size(); i++) {
-    const float p = 0.37f * static_cast<float>(i);
-    v[i] = {std::clamp(size * std::cos(p), -limit, limit), std::clamp(size * std::sin(p), -limit, limit)};
-  }
-  return v;
-}
-
-static void test_analog_gain() {
-  AnalogGain g;
-  g.watch_started(5769e6);
-  int64_t t = 0;
-  // fed in banks 5 ms apart until the gain changes or `ms` have gone by
-  const auto feed = [&](const std::vector<std::complex<float>> &v, int64_t ms) {
-    for (const int64_t end = t + ms; t < end; t += 5)
-      if (g.watch(v.data(), v.size(), t)) return true;
-    return false;
-  };
-  const auto round = carrier(600, 1e9f), cut = carrier(900, 500), small = carrier(20, 1e9f);
-  assert(g.gain() == AnalogGain::kHigh);
-  assert(!feed(round, 1000) && g.gain() == AnalogGain::kHigh);  // a strong round carrier is not a clipped one
-  const int64_t t0 = t;
-  assert(feed(cut, 1000) && g.gain() == AnalogGain::kLow);       // clipped: down ...
-  assert(t - t0 <= 2 * AnalogGain::kWindowMs + 10);              // ... within two readings
-  assert(!feed(round, 1000));  // at the low gain the stream is still large: 5.6 times larger again at kHigh
-  const int64_t t1 = t;
-  assert(feed(small, 2000) && g.gain() == AnalogGain::kHigh);    // the transmitter moved away: back up ...
-  assert(t - t1 <= AnalogGain::kSettleMs + AnalogGain::kUpMs + 2 * AnalogGain::kWindowMs);  // ... in half a second
-  g.watch_started(5769.5e6);  // the same carrier keeps what is known
-  assert(feed(cut, 1000) && g.gain() == AnalogGain::kLow);
-  g.watch_started(5800e6);    // another starts high
-  assert(g.gain() == AnalogGain::kHigh);
-}
-
 int main() {
   test_gain_control();
-  test_analog_gain();
   test_scan_nothing_ever();
   test_scan_nothing_keeps_watched_channel();
   test_scan_best_first();

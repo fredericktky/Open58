@@ -39,8 +39,8 @@ target_include_directories(hdz_dsp PUBLIC dsp/hdz)
 target_compile_options(hdz_dsp PRIVATE -Wall -Wextra)
 
 # ---- radio ----
-set(KEPYUR_RADIO_SOURCES radio/radio.cpp radio/watch_analog.cpp radio/watch_hdz.cpp radio/rules.cpp radio/cores.cpp
-    radio/blind_spot_repair.cpp radio/adapters.cpp radio/adapters_usb.cpp)
+set(KEPYUR_RADIO_SOURCES radio/radio.cpp radio/watch_analog.cpp radio/watch_hdz.cpp radio/rules.cpp radio/analog_gain.cpp
+    radio/cores.cpp radio/blind_spot_repair.cpp radio/adapters.cpp radio/adapters_usb.cpp)
 if(KEPYUR_RADIO)
   if(ANDROID)
     include(cmake/libusb_android.cmake)  # libusb from source + a pkg-config file devourer can find
@@ -113,6 +113,11 @@ if(NOT ANDROID)
   target_include_directories(kp_radio_unit PRIVATE radio)
   target_compile_options(kp_radio_unit PRIVATE -O1 -g -Wall -Wextra)
   add_test(NAME radio_unit COMMAND kp_radio_unit)
+  # the analog Auto gain's rule on traces of a carrier's level (fpvDROID's tests, radio/analog_gain.h)
+  add_executable(kp_gain_tests tests/gain_tests.cpp radio/analog_gain.cpp)
+  target_include_directories(kp_gain_tests PRIVATE radio)
+  target_compile_options(kp_gain_tests PRIVATE -O2 -Wall -Wextra)
+  add_test(NAME gain COMMAND kp_gain_tests)
   # multi-adapter filtering, sorting, and USB 3 re-enumeration port matching (no hardware, builds on Windows too)
   add_executable(kp_adapters_test tests/adapters_test.cpp radio/adapters.cpp)
   target_include_directories(kp_adapters_test PRIVATE radio)
