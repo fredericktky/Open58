@@ -85,6 +85,18 @@ Settings and the readout.
 - **Quest:** the picture freezes for about 2.5 s once every one to four minutes while the app restarts the
   adapter. How often depends on the USB-C adapter between the headset and the Wi-Fi adapter, so try another
   one or a shorter path.
+- **HDZero: some channels show small boxes.** The adapter can only tune in 5 MHz steps. On a channel between two
+  steps, its own centre lands inside the HDZero signal and damages a few blocks of every frame. The HDZero goggles
+  are not affected.
+
+  | | Channels |
+  |---|---|
+  | Clean | R2, R7, E1, F1, F2, F4, L5 |
+  | Some boxes | R1, R3, R4, R5, R6, R8, L1, L2, L3, L4, L6, L7, L8 |
+
+  Kepyur cleans up most of it, and **Hide broken blocks** (Settings; on by default) hides most of the boxes that
+  are left. For a fully clean picture, put the VTX on one of the clean channels. Details:
+  [docs/HDZERO-OFF-GRID-CHANNELS.md](docs/HDZERO-OFF-GRID-CHANNELS.md).
 
 ## Building and technical notes
 

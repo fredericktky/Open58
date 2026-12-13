@@ -16,6 +16,11 @@
 
 namespace hdz {
 
+// A picture cell's byte: its four stream bits (bits 0-3), and kUnsure when its decision may well be wrong (a carrier
+// next to the adapter's DC, close to a boundary: frontend.cpp UNSURE_*). The block decoder leaves a unit that holds
+// one as it was (blocks.h decode_rows); every other reader of the cells takes bits 0-3 only.
+inline constexpr uint8_t kUnsure = 0x80;
+
 struct Status {
   bool locked;
   double carrier_hz;  // relative to the tuned centre
@@ -47,6 +52,7 @@ struct EqIn {
   float h2r[NC], h2i[NC], cnt[NC];
   std::complex<float> band[NB];
   uint8_t ants;    // 1 or 2 (Symbol only)
+  float dc_k;      // the carrier the input's 0 Hz (the adapter's DC) falls on, as the sync side saw it (Symbol only)
   float noise[2];  // per antenna: power on the empty centre carriers, a running mean
   float h2r_b[NC], h2i_b[NC];
   std::complex<float> band_b[NB];
@@ -89,6 +95,10 @@ class FrontEnd {
   // left with its last; 0 (the default): the whole frame then. A frame started on schedule (its header not seen) comes
   // whole, and a frame given up or dropped after some of its strips leaves those on the screen. The equalizer's side.
   void set_strips(int rows) { strip_rows_ = rows; }
+  // Block hiding (kUnsure, blocks.cpp hide_units): on (the default), the cells next to the adapter's DC whose
+  // decision was close are marked and the block decoder hides the units they spoil; off, no cell is marked and every
+  // unit is drawn as decoded. From the next symbol on. The equalizer's side.
+  void set_hide_blocks(bool on) { hide_blocks_ = on; }
   void equalize(std::vector<EqIn> &&batch, const FrameFn &on_frame, std::vector<std::vector<EqIn>> &done);
   void equalize_gap() { eq_apply(EqIn::Unlock); }
   // Samples near these symbols were zeros in place of lost USB banks: the frame in progress is dropped (its rest
@@ -198,6 +208,8 @@ class FrontEnd {
   std::deque<std::vector<EqIn>> held_;      // equalize: the batches those are in
   bool gain_ok_ = false;                    // gain_ is of this run of symbols
   bool in_frame_ = false;
+  bool hide_blocks_ = true;  // set_hide_blocks
+  float dc_k_ = 0;  // the symbol in hand's EqIn::dc_k (take_cells: the cells next to it are marked kUnsure)
   uint64_t frame_start_ = 0;
   bool have_start_ = false;  // frame_start_ is of this lock
   VtxMode vtx_mode_;         // the VTX's mode, as its frames settle it: every frame is laid out by it

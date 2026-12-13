@@ -3,7 +3,7 @@
 // kepyur: without the OSD drawn into the frames (--osd-font: fpvDROID's radio), with --bits back (the Python checks).
 //
 //   hdz_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--snr DB] [--avg N] [--chunk PAIRS] [--osd] [--frames]
-//                       [--bits OUT] [--b REC_b.cs16 [--select]] [--band 27|17]
+//                       [--bits OUT] [--b REC_b.cs16 [--select]] [--band 27|17] [--no-hide]
 //   hdz_replay REC.cs16 --bench [--offset HZ] [--start S] [--seconds S] [--avg N] [--chunk PAIRS] [--b REC_b.cs16]
 //
 // --offset HZ: where the channel is from the recording's centre (an app recording's .json has it as shift_hz).
@@ -59,7 +59,7 @@ struct Args {
   int avg = 8;
   std::optional<hdz::Band> band;  // --band; none: as the recording shows
   size_t chunk = 65536;
-  bool frames = false, bench = false, osd = false, select = false;
+  bool frames = false, bench = false, osd = false, select = false, hide = true;  // hide: off with --no-hide (block hiding)
 };
 
 void print_status(const hdz::Status &s, double speed, FILE *to) {
@@ -107,6 +107,7 @@ int replay(const Args &a) {
   uint64_t on_b = 0, chunks = 0;
   const hdz::Band band = band_of_recording(a);
   hdz::Decoder dec({a.offset, a.avg, ants, band});
+  dec.set_hide_blocks(a.hide);  // --no-hide: every unit drawn as decoded (FrontEnd::set_hide_blocks)
   hdz::AntennaPrep prep;
   // kepyur: --bits OUT, the front end alone: every frame's picture cells (its mode's stream(), the rest 0) to OUT
   hdz::FrontEnd fe(a.offset, a.avg, ants, band);
@@ -115,7 +116,7 @@ int replay(const Args &a) {
   std::vector<uint8_t> padded;
   const hdz::FrontEnd::FrameFn on_cells = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode, int, int) {
     padded.assign(mode.stream(), 0);
-    std::memcpy(padded.data(), cells, std::min(n, padded.size()));
+    for (size_t i = 0; i < std::min(n, padded.size()); i++) padded[i] = cells[i] & 0x0f;  // the stream bits (no kUnsure)
     if (std::fwrite(padded.data(), 1, padded.size(), bits) != padded.size()) die("cannot write ", a.bits);
   };
   std::vector<int16_t> buf(2 * a.chunk), buf_b(in_b ? 2 * a.chunk : 0);
@@ -264,11 +265,12 @@ int main(int argc, char **argv) {
       else if (!std::strcmp(argv[i], "--frames")) a.frames = true;
       else if (!std::strcmp(argv[i], "--bench")) a.bench = true;
       else if (!std::strcmp(argv[i], "--osd")) a.osd = true;
+      else if (!std::strcmp(argv[i], "--no-hide")) a.hide = false;
       else if (!std::strcmp(argv[i], "--select")) a.select = true, a.chunk = 4096;
       else die("unknown argument ", argv[i]);
     }
     return a.bench ? bench(a) : replay(a);
   }
   die("usage: hdz_replay REC.cs16 [--b REC_b.cs16 [--select]] [--offset HZ] [--start S] [--seconds S] [--snr DB] [--avg N] "
-      "[--chunk PAIRS] [--osd] [--frames | --bits OUT] [--bench] [--band 27|17]");
+      "[--chunk PAIRS] [--osd] [--frames | --bits OUT] [--bench] [--band 27|17] [--no-hide]");
 }

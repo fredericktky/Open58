@@ -4,6 +4,10 @@
 
 Not yet run on a phone, a Quest or an adapter:
 
+- **HDZero: fewer boxes on channels off the 5 MHz grid** (R1, R3-R6, R8, L1-L4, L6-L8). The adapter's DC offset
+  is now taken out with one antenna too, and **Hide broken blocks** (Settings, on by default) keeps the frame
+  before, or a blend of the neighbours, where a block next to the adapter's centre decoded wrong. See
+  [docs/HDZERO-OFF-GRID-CHANNELS.md](docs/HDZERO-OFF-GRID-CHANNELS.md).
 - **Analog: about 2 dB more reach at the default rate.** The adapter's receive filter was 40 MHz wide where it
   was meant to be 20, so noise and neighbours from beside the channel folded into the picture. Found and
   measured by [fpvDROID](https://github.com/Auburn/fpvDROID); fixed in wifi-sdr. It needs a fixed gain, so:

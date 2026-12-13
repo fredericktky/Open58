@@ -242,6 +242,68 @@ constexpr int widest() {
   return w;
 }
 
+// A row whose units hold unsure cells (frontend.h kUnsure), its 8 lines of new pixels apart (`stride` pixels from one
+// to the next) and `pic` the picture's lines there, still the frame before (the callers keep one buffer): the new
+// pixels go into the picture, but for the units that are wrong. A cell decided wrong spoils its whole unit (a block's
+// lengths are in its first cells): a box of another colour, whose edges do not meet its neighbours'. An unsure cell
+// is often right, so a unit is taken as wrong by its edges: the mean step in colour (|R| + |G| + |B|) across its left
+// and right edges and between its two blocks (per block: steps), against the median of the row's sure units' (a row is 8 lines of one
+// scene: the steps across natural edges are alike), over HIDE_K times that and HIDE_MIN. In place of a wrong unit:
+// the frame before there, if its edges meet the new neighbours as well; else each line the straight run from the
+// pixel left of it to the pixel right of it (never a stale box twice).
+constexpr float HIDE_K = 2.5, HIDE_MIN = 30;
+inline int step_of(const uint32_t *p, const uint32_t *q) {  // |R - R'| + |G - G'| + |B - B'|
+  const uint32_t a = *p, b = *q;
+  return std::abs(int(a & 0xff) - int(b & 0xff)) + std::abs(int(a >> 8 & 0xff) - int(b >> 8 & 0xff)) +
+         std::abs(int(a >> 16 & 0xff) - int(b >> 16 & 0xff));
+}
+void hide_units(const uint32_t *apart, int stride, uint8_t *pic, int w, int units, const bool *unsure) {
+  const auto at = [&](int i, int x) { return apart + size_t(i) * stride + x; };
+  const auto old = [&](int i, int x) { return reinterpret_cast<const uint32_t *>(pic + (size_t(i) * w + x) * 4); };
+  // a unit's edges, `px` its pixels: per block (8 pixels wide) the mean step across its own two edges (the picture's
+  // edge left out), the larger of the two blocks'. (A single block gone wrong shows in it whole.)
+  const auto steps = [&](int u, const auto &px) {
+    const int x0 = 16 * u, x1 = std::min(w, x0 + 16);
+    int left = 0, mid = 0, right = 0;
+    for (int i = 0; i < 8; i++) {
+      if (x0 > 0) left += step_of(px(i, x0), at(i, x0 - 1));
+      if (x1 < w) right += step_of(px(i, x1 - 1), at(i, x1));
+      if (x0 + 8 < x1) mid += step_of(px(i, x0 + 8), px(i, x0 + 7));
+    }
+    const int nl = (x0 > 0) + (x0 + 8 < x1), nr = (x1 < w) + (x0 + 8 < x1);
+    return std::max(nl ? float(left + mid) / float(8 * nl) : 0.0f, nr ? float(mid + right) / float(8 * nr) : 0.0f);
+  };
+  float step[MAX_W / 16], sure[MAX_W / 16];
+  int n_sure = 0;
+  for (int u = 0; u < units; u++) {
+    step[u] = steps(u, at);
+    if (!unsure[u]) sure[n_sure++] = step[u];
+  }
+  float med = 0;
+  if (n_sure) {
+    std::nth_element(sure, sure + n_sure / 2, sure + n_sure);
+    med = sure[n_sure / 2];
+  }
+  const float limit = std::max(HIDE_MIN, HIDE_K * med);
+  for (int u = 0; u < units; u++) {
+    const int x0 = 16 * u, x1 = std::min(w, x0 + 16);
+    if (!unsure[u] || step[u] <= limit) {
+      for (int i = 0; i < 8; i++) __builtin_memcpy(pic + (size_t(i) * w + x0) * 4, at(i, x0), size_t(x1 - x0) * 4);
+      continue;
+    }
+    if (steps(u, old) <= limit) continue;  // the frame before fits: it stays
+    for (int i = 0; i < 8; i++) {
+      const uint32_t l = x0 > 0 ? *at(i, x0 - 1) : *at(i, std::min(w - 1, x1)), r = x1 < w ? *at(i, x1) : l;
+      uint8_t *o = pic + (size_t(i) * w + x0) * 4;
+      for (int x = 0; x < x1 - x0; x++) {
+        const int t = 2 * x + 1, n = 2 * (x1 - x0);  // the pixel's centre between the two
+        for (int c = 0; c < 3; c++) o[4 * x + c] = uint8_t(((l >> 8 * c & 0xff) * (n - t) + (r >> 8 * c & 0xff) * t) / n);
+        o[4 * x + 3] = 0xff;
+      }
+    }
+  }
+}
+
 // decode_rows for one kind of unit (mode.h Unit). The blocks' lengths are constants, and so is how far apart a row's
 // lines are kept (W): with the lines a mode's width apart, a variable, 720p60 took a tenth longer.
 template <Unit K>
@@ -256,9 +318,15 @@ void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rg
   const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
   for (int r = row0; r < row1; r++) {
     const double t0 = prof ? now() : 0;
+    bool unsure[W / 16] = {}, any_unsure = false;  // units with a cell kUnsure
     for (int u = 0; u < units; u++) {
       const size_t at = (size_t(r) * units + u) * U;
       const uint8_t *unit = cells + at;
+      if (at + U <= n_cells) {
+        uint8_t any = 0;
+        for (int c = 0; c < U; c++) any |= unit[c];
+        unsure[u] = any & kUnsure, any_unsure |= unsure[u];
+      }
       if (at + U > n_cells) {  // the stream ends inside or before this unit
         std::memset(pad, 0, U);
         if (at < n_cells) std::memcpy(pad, cells + at, n_cells - at);
@@ -273,8 +341,11 @@ void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rg
       }
     }
     const double t1 = prof ? now() : 0;
+    // The row's pixels: straight into the picture, or, where a unit holds an unsure cell, first apart, to see which
+    // units to leave as they were (hide_units).
+    alignas(16) static thread_local uint32_t apart[8][W];
     for (int i = 0; i < 8; i++) {
-      uint8_t *p = rgbx + (size_t(r) * 8 + i) * w * 4;
+      uint8_t *p = any_unsure ? reinterpret_cast<uint8_t *>(apart[i]) : rgbx + (size_t(r) * 8 + i) * w * 4;
       for (int x = 0; x < w; x++) {
         const float L = 128 + Y[i][x], cb = Cb[i][x], cr = Cr[i][x];  // three straight arrays: the loop vectorises
         const uint32_t px = uint32_t(clip(L + 1.402f * cr)) | uint32_t(clip(L - 0.344f * cb - 0.714f * cr)) << 8 |
@@ -284,6 +355,7 @@ void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rg
         __builtin_memcpy(p + 4 * x, &px, 4);
       }
     }
+    if (any_unsure) hide_units(&apart[0][0], W, rgbx + size_t(r) * 8 * w * 4, w, units, unsure);
     if (prof) prof->blocks += t1 - t0, prof->colour += now() - t1;
   }
 }

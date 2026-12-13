@@ -20,6 +20,7 @@
 //   ... --strips [ROWS]                     the watched picture in strips as it is decoded (Radio::set_strips;
 //                                           ROWS: HDZero's strip size in picture rows, 10 unless given);
 //                                           --frames still writes whole pictures, each put together from its strips
+//   ... --no-hide                           HDZero: block hiding off (Radio::set_hide_blocks; on by default)
 //   ... --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -framerate 60 -fflags nobuffer -i -
 //                                           (HDZero: 960x720 or 720x540)
 // Status JSON goes to stderr once a second.
@@ -121,7 +122,7 @@ int main(int argc, char **argv) {
   std::string rec_prefix;
   int rate = 1;
   Diversity diversity = Diversity::One;
-  bool frames = false, strips = false, undc = true;
+  bool frames = false, strips = false, undc = true, hide = true;
   int strip_rows = 0;
   int bus = -1;
   std::string port;
@@ -161,6 +162,7 @@ int main(int argc, char **argv) {
     else if (k == "--retune" && i + 2 < argc) { retune_s = std::atof(argv[++i]); retune_mhz = std::atof(argv[++i]); }
     else if (k == "--frames") frames = true;
     else if (k == "--no-undc") undc = false;
+    else if (k == "--no-hide") hide = false;
     else if (k == "--strips") {
       strips = true;
       if (i + 1 < argc && std::atoi(argv[i + 1]) > 0) strip_rows = std::atoi(argv[++i]);
@@ -178,7 +180,7 @@ int main(int argc, char **argv) {
                    "               | --watch MHZ [--kind analog|hdz] [--retune SECONDS MHZ]\n"
                    "               | --test RATE_SEL SECONDS]\n"
                    "               [--bus N] [--port P] [--auto-usb3] [--antennas 1|2|best] [--gain DB|auto]\n"
-                   "               [--record SECONDS PREFIX] [--frames] [--strips [ROWS]] [-v]\n");
+                   "               [--record SECONDS PREFIX] [--frames] [--strips [ROWS]] [--no-hide] [-v]\n");
       return 2;
     }
   }
@@ -232,6 +234,7 @@ int main(int argc, char **argv) {
   radio.set_diversity(diversity);
   radio.set_gain(gain);
   radio.set_strips(strips);
+  radio.set_hide_blocks(hide);
   radio.set_blind_spot_repair(undc);
   if (strip_rows) radio.set_hdz_strip_rows(strip_rows);
   if (rec_secs > 0) radio.record(rec_secs, rec_prefix);

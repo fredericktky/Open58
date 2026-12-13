@@ -20,8 +20,10 @@ class Resampler {
   explicit Resampler(double offset_hz, Band band = Band::Wide);
   size_t capacity(size_t pairs) const { return pairs * up_ / DOWN + 2; }  // the most process writes for `pairs`
   // Take the input's offset out before the mixer: the mean of each whole BLOCK of inputs, as a running mean of the
-  // last 64, comes off the blocks after it. For two antennas (the 8812BU's path B has ~21 LSB, 12 dB over one
-  // carrier: on a channel tuned without a shift it fills the signal's empty centre). Call before the first process.
+  // last 64, comes off the blocks after it. The 8812BU's path B has ~21 LSB, 12 dB over one carrier; path A on a
+  // real VTX (2026-12-13) ~330 LSB, 15 dB over one: on a channel off the 5 MHz grid (R1, 5658 MHz: the centre at
+  // 5660) it sits on a data carrier and costs the picture ~5 dB of EVM and blocks of wrong cells. The front end and
+  // the radio call it for one antenna and two. Call before the first process.
   void remove_dc() { dc_ = true; }
   // Shift by -offset_hz, scale by 1 / 32768, resample. `out` must hold capacity(pairs) values.
   // State carries across calls: any chunking gives the same output. Returns the number of values written.

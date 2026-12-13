@@ -15,6 +15,7 @@
 //   channels                   text = the standard channels, [{"name":"R1","mhz":5658}, ...]
 //   diversity 0|1|2            one / combine / best, from the next watch
 //   comb 0|1                   NTSC chroma comb, from the next watch
+//   hide 0|1                   HDZero block hiding (on by default; off-grid channels only), at once
 //   watchrate 1|2              analog watch at 40 / 20 MS/s (?debug)
 //   test RATE_SEL SECS         stream test (?debug)
 // Events: "status" every 250 ms; "osd" (HDZero, cols, rows, cells) whenever the watched VTX's screen changes.
@@ -173,6 +174,11 @@ void run(const std::string &line) {
       if (!args(d)) return;
       g_radio->set_diversity(d == 2 ? kp::Diversity::Best : d == 1 ? kp::Diversity::Combine : kp::Diversity::One);
       reply(op, true, std::to_string(d));
+    } else if (op == "hide") {  // HDZero block hiding 0|1, at once (Radio::set_hide_blocks)
+      int on = 1;
+      if (!args(on)) return;
+      g_radio->set_hide_blocks(on != 0);
+      reply(op, true, on ? "on" : "off");
     } else if (op == "comb") {
       int on = 0;
       if (!args(on)) return;

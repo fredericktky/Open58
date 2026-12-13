@@ -227,6 +227,7 @@ void push_resampled(const char *rec) {
   const hdz::FrontEnd::FrameFn to_b = [&](const uint8_t *c, size_t n, const hdz::Mode &, int, int) { b.emplace_back(c, c + n); };
   for (size_t at = 0; at < PAIRS; at += CHUNK) fa.push(&iq[2 * at], std::min(CHUNK, PAIRS - at), to_a);
   hdz::Resampler rs(OFFSET);
+  rs.remove_dc();  // as push's own (FrontEnd)
   std::vector<cf> y(CHUNK * 27 / 40 + 2);
   for (size_t at = 0; at < PAIRS; at += CHUNK) {
     const size_t n = rs.process(&iq[2 * at], std::min(CHUNK, PAIRS - at), y.data());
@@ -239,6 +240,7 @@ void push_resampled(const char *rec) {
   hdz::FrontEnd fc(OFFSET);
   const hdz::FrontEnd::FrameFn to_c = [&](const uint8_t *p, size_t n, const hdz::Mode &, int, int) { c.emplace_back(p, p + n); };
   hdz::Resampler rc(OFFSET);
+  rc.remove_dc();  // as push's own (FrontEnd)
   std::vector<hdz::EqIn> syms;
   std::vector<std::vector<hdz::EqIn>> spare;
   size_t n_syms = 0;

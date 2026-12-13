@@ -46,6 +46,12 @@ bool whole_frames(uint64_t gap, Band band) {
 constexpr int FLY_MAX = 30;               // frames (0.5 s) started on schedule without their header being seen
 constexpr int GAIN_EVERY = 4;             // symbols equalized by one working-out of the channel's gains (a pilot cycle)
 constexpr float BAD_SYM = 0.016f;         // constellation error (-18 dB) of a symbol that is noise: -16 dB, a good one -23
+// Unsure cells (kUnsure, frontend.h): on carriers at most UNSURE_W from the input's 0 Hz, a decision this close to a
+// boundary (0 or +-0.67 of the 16QAM's levels, the band's scale 1). Off the 5 MHz grid the adapter's DC sits on a data
+// carrier and a dip in its response around it leaves those carriers 6 to 12 dB under the rest
+// (docs/HDZERO-OFF-GRID-CHANNELS.md); a carrier within UNSURE_CENTRE of the band's centre is never marked (on the
+// grid the DC falls in the empty centre and does no harm).
+constexpr float UNSURE_W = 3.5f, UNSURE_MARGIN = 0.12f, UNSURE_CENTRE = 6;
 constexpr double KP = 0.1, KI = 0.0025, KF = 0.02;  // timing (proportional, integral) and carrier loop gains
 
 constexpr int carrier(int j) { return j - 513; }  // ofdm.K
@@ -241,7 +247,11 @@ FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Band band)
       picture_(vtx_mode_.mode()),
       cells_(MAX_STREAM),
       shown_mode_(&vtx_mode_.mode()) {
-  if (ants_ == 2) rs_.remove_dc(), rs_b_.remove_dc();  // (push only: push_resampled's caller has its own resamplers)
+  // the adapter's offset out, with one antenna too: a channel off the 5 MHz grid (R1: 2 MHz) puts it on a data
+  // carrier, 15 dB over it (resample.h)
+  // (push only: push_resampled's caller has its own resamplers)
+  rs_.remove_dc();
+  if (ants_ == 2) rs_b_.remove_dc();
 }
 
 void FrontEnd::push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b) {
@@ -510,6 +520,7 @@ void FrontEnd::track(const FrameFn &on_frame) {
     // EqIn; e, ex[antenna]: the same, bin j at [j - B0] (a pointer B0 before the band would be outside the array)
     EqIn &in = eq_out_ ? eq_out_->emplace_back() : own_[sym_in_ % own_.size()];
     in.kind = EqIn::Symbol, in.sym = sym_in_, in.ants = uint8_t(ants_);
+    in.dc_k = float(-(offset_hz_ + cfo_ + sp_) / sp_);  // (Status::carrier_hz is offset_hz_ + cfo_ + sp_)
     cf *const e = in.band;
     cf *const ex[2] = {e, ants_ == 2 ? in.band_b : nullptr};
     {
@@ -618,6 +629,7 @@ void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame) {
   if (!then.in || then.sym != s) return;  // its band was lost on the way (equalize_gap)
   const SecondIn sec{then.in->band_b, in.h2r_b, in.h2i_b, in.noise};
   const double t0 = now();
+  dc_k_ = then.in->dc_k;
   const Equalized e = equalize_symbol(s, then.in->band, in.h2r, in.h2i, in.cnt, in.ants == 2 ? &sec : nullptr);
   const Rows rows = frame_symbol(s, in.ph, e);
   prof_.equalize += now() - t0;
@@ -876,6 +888,16 @@ void FrontEnd::take_cells(int ph, const float *scale) {
     for (int j = half ? MID : B0; j < (half ? END : MID); j++) {
       const float re = z[2 * j] * k, im = z[2 * j + 1] * k;
       c[j] = uint8_t((re > 0) | (im > 0) << 1 | ((re <= -0.67f) | (re > 0.67f)) << 2 | ((im <= -0.67f) | (im > 0.67f)) << 3) ^ gx[j];
+    }
+  }
+  // the cells next to the input's 0 Hz whose decision was close: marked (a few carriers, not worth vectorising)
+  if (hide_blocks_ && std::fabs(dc_k_) > UNSURE_CENTRE) {
+    const int lo = std::max(B0, bin(int(std::ceil(dc_k_ - UNSURE_W)))), hi = std::min(END - 1, bin(int(std::floor(dc_k_ + UNSURE_W))));
+    for (int j = lo; j <= hi; j++) {
+      if (j == MID) continue;
+      const float k = scale[j < MID ? 0 : 1], ar = std::fabs(z[2 * j] * k), ai = std::fabs(z[2 * j + 1] * k);
+      const float margin = std::min(std::min(ar, std::fabs(ar - 0.67f)), std::min(ai, std::fabs(ai - 0.67f)));
+      if (margin < UNSURE_MARGIN) c[j] |= kUnsure;
     }
   }
   const uint16_t *at = LAY.cell[ph];

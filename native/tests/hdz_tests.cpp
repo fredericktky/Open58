@@ -144,7 +144,7 @@ struct Sent {
     double best = 0;
     for (const auto &s : frames) {
       size_t eq = 0;
-      for (size_t i = 0; i < n && i < s.size(); i++) eq += cells[i] == s[i];
+      for (size_t i = 0; i < n && i < s.size(); i++) eq += (cells[i] & 0x0f) == s[i];  // (stream bits: no kUnsure)
       best = std::max(best, double(eq) / double(mode.stream()));
     }
     return best;

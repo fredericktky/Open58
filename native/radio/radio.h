@@ -89,6 +89,9 @@ public:
   // Analog: the comb filter (PictureOpts::comb: one 3-line comb over whole lines, NTSC and PAL), taken at the next
   // watch(): fine detail kept, no rainbow fringes on it or on OSD text, for more decode CPU. Off by default.
   void set_comb(bool on);
+  // HDZero: block hiding (hdz::FrontEnd::set_hide_blocks: units spoilt next to the adapter's DC on a channel off the
+  // 5 MHz grid hidden, docs/HDZERO-OFF-GRID-CHANNELS.md), at once. On by default.
+  void set_hide_blocks(bool on) { _hide_blocks = on; }
   // Low latency: the picture goes to the FrameSink in strips as it is decoded (Frame::y0, y1: analog 32 field
   // lines at a time, PictureOpts::strips; HDZero kHdzStripRows picture rows), from the next field or frame on.
   // For a sink that puts a strip on the screen at once: through a queue that shows every picture in turn it only costs.
@@ -245,6 +248,7 @@ private:
   std::thread _dsp;
   std::atomic<bool> _stop{false};
   std::atomic<bool> _strips{false};   // set_strips
+  std::atomic<bool> _hide_blocks{true};  // set_hide_blocks
   std::atomic<int> _hdz_rows{kHdzStripRows};  // set_hdz_strip_rows
   std::atomic<float> _display_ms{0};  // note_display
   std::atomic<float> _screen_ms{0};   // note_screen
