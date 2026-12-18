@@ -44,6 +44,140 @@ string(REPLACE "${_canchor}" "${_canchor}
 	/* kepyur: completion thread above the DSP threads (native/cmake/libusb_windows.cmake) */
 	if (priv->completion_port_thread != NULL)
 		SetThreadPriority(priv->completion_port_thread, THREAD_PRIORITY_TIME_CRITICAL);" _c "${_c}")
+
+# Batch WinUSB IOCP completions with GetQueuedCompletionStatusEx (up to 32 per syscall) to cut kernel transitions
+# and lock traffic on 20-40 MS/s streams (item 3.2 in docs/WINDOWS-IMPROVEMENTS.md).
+set(_iocp_old "	while (true) {
+		overlapped = NULL;
+		if (!GetQueuedCompletionStatus(iocp, &num_bytes, &completion_key, &overlapped, INFINITE) && (overlapped == NULL)) {
+			usbi_err(ctx, \"GetQueuedCompletionStatus failed: %s\", windows_error_str(0));
+			break;
+		}
+
+		if (overlapped == NULL) {
+			// Signal to quit
+			if (completion_key != (ULONG_PTR)ctx)
+				usbi_err(ctx, \"program assertion failed - overlapped is NULL\");
+			break;
+		}
+
+		// Find the transfer associated with the OVERLAPPED that just completed.
+		// If we cannot find a match, the I/O operation originated from outside of libusb
+		// (e.g. within libusbK) and we need to ignore it.
+		dev_handle = (struct libusb_device_handle *)completion_key;
+
+		found = false;
+		transfer_priv = NULL;
+
+		// Issue 912: lock opened device handles in context to search the current device handle
+		// to avoid accessing unallocated memory after device has been closed
+		usbi_mutex_lock(&ctx->open_devs_lock);
+		for_each_open_device(ctx, opened_device_handle) {
+			if (dev_handle == opened_device_handle) {
+				handle_priv = usbi_get_device_handle_priv(dev_handle);
+
+				usbi_mutex_lock(&dev_handle->lock);
+				list_for_each_entry(transfer_priv, &handle_priv->active_transfers, list, struct windows_transfer_priv) {
+					if (overlapped == &transfer_priv->overlapped) {
+						// This OVERLAPPED belongs to us, remove the transfer from the device handle's list
+						list_del(&transfer_priv->list);
+						found = true;
+						break;
+					}
+				}
+				usbi_mutex_unlock(&dev_handle->lock);
+			}
+		}
+		usbi_mutex_unlock(&ctx->open_devs_lock);
+
+		if (!found) {
+			usbi_dbg(ctx, \"ignoring overlapped %p for handle %p\",
+				 overlapped, dev_handle);
+			continue;
+		}
+
+		itransfer = TRANSFER_PRIV_TO_USBI_TRANSFER(transfer_priv);
+		struct libusb_transfer *transfer = USBI_TRANSFER_TO_LIBUSB_TRANSFER(itransfer);
+		usbi_dbg(ctx, \"transfer %p completed, length %lu\",
+			 transfer, ULONG_CAST(num_bytes));
+		usbi_signal_transfer_completion(itransfer);
+	}")
+string(FIND "${_c}" "${_iocp_old}" _iocp_at)
+if(_iocp_at EQUAL -1)
+  message(FATAL_ERROR "libusb_windows.cmake: the IOCP batching patch no longer fits ${_common_src}")
+endif()
+set(_iocp_new "	/* kepyur: batched IOCP completions via GetQueuedCompletionStatusEx (native/cmake/libusb_windows.cmake) */
+	OVERLAPPED_ENTRY entries[32];
+	ULONG count = 0;
+	(void)num_bytes; (void)completion_key; (void)overlapped; (void)found; (void)itransfer;
+	while (true) {
+		if (!GetQueuedCompletionStatusEx(iocp, entries, 32, &count, INFINITE, FALSE)) {
+			usbi_err(ctx, \"GetQueuedCompletionStatusEx failed: %s\", windows_error_str(0));
+			break;
+		}
+
+		bool quit = false;
+		struct usbi_transfer *done[32];
+		ULONG n_done = 0;
+		struct libusb_device_handle *locked_handle = NULL;
+
+		usbi_mutex_lock(&ctx->open_devs_lock);
+		for (ULONG i = 0; i < count; i++) {
+			OVERLAPPED *ov = entries[i].lpOverlapped;
+			if (ov == NULL) {
+				if (entries[i].lpCompletionKey != (ULONG_PTR)ctx)
+					usbi_err(ctx, \"program assertion failed - overlapped is NULL\");
+				quit = true;
+				continue;
+			}
+			dev_handle = (struct libusb_device_handle *)entries[i].lpCompletionKey;
+			if (dev_handle != locked_handle) {
+				if (locked_handle != NULL) {
+					usbi_mutex_unlock(&locked_handle->lock);
+					locked_handle = NULL;
+				}
+				for_each_open_device(ctx, opened_device_handle) {
+					if (dev_handle == opened_device_handle) {
+						usbi_mutex_lock(&dev_handle->lock);
+						locked_handle = dev_handle;
+						break;
+					}
+				}
+			}
+			if (locked_handle == NULL) {
+				usbi_dbg(ctx, \"ignoring overlapped %p for handle %p\", ov, dev_handle);
+				continue;
+			}
+			handle_priv = usbi_get_device_handle_priv(locked_handle);
+			list_for_each_entry(transfer_priv, &handle_priv->active_transfers, list, struct windows_transfer_priv) {
+				if (ov == &transfer_priv->overlapped) {
+					list_del(&transfer_priv->list);
+					done[n_done++] = TRANSFER_PRIV_TO_USBI_TRANSFER(transfer_priv);
+					break;
+				}
+			}
+		}
+		if (locked_handle != NULL)
+			usbi_mutex_unlock(&locked_handle->lock);
+		usbi_mutex_unlock(&ctx->open_devs_lock);
+
+		if (n_done > 0) {
+			usbi_mutex_lock(&ctx->event_data_lock);
+			unsigned int event_flags = ctx->event_flags;
+			ctx->event_flags |= USBI_EVENT_TRANSFER_COMPLETED;
+			for (ULONG i = 0; i < n_done; i++) {
+				if (done[i]->dev)
+					list_add_tail(&done[i]->completed_list, &ctx->completed_transfers);
+			}
+			if (!event_flags)
+				usbi_signal_event(&ctx->event);
+			usbi_mutex_unlock(&ctx->event_data_lock);
+		}
+
+		if (quit)
+			break;
+	}")
+string(REPLACE "${_iocp_old}" "${_iocp_new}" _c "${_c}")
 file(CONFIGURE OUTPUT ${_common_out} CONTENT "${_c}" @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_common_src})
 

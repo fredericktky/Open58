@@ -51,7 +51,7 @@ jobs:
             android/app/build/outputs/apk/phone/debug/app-phone-debug.apk
             android/app/build/outputs/apk/quest/debug/app-quest-debug.apk
 
-  # The Windows app: kepyur-host and the tools, cross-built in Docker (scripts/build-windows.sh), and the web UI it
+  # The Windows app: open58-host and the tools, cross-built in Docker (scripts/build-windows.sh), and the web UI it
   # serves. Zipped in the repo's own layout, so the .bat launchers find build\windows and build\web\site as they
   # do in a checkout.
   windows:
@@ -85,8 +85,8 @@ jobs:
         run: |
           d=open58-windows
           mkdir -p $d/build/windows $d/build/windows-avx2 $d/build/web $d/scripts/windows
-          cp build/windows/{kepyur-host,kp_live,wsdr_usbmode,hdz_replay}.exe $d/build/windows/
-          cp build/windows-avx2/{kepyur-host-avx2,kp_live-avx2}.exe $d/build/windows-avx2/
+          cp build/windows/{open58-host,kp_live,wsdr_usbmode,hdz_replay}.exe $d/build/windows/
+          cp build/windows-avx2/{open58-host-avx2,kp_live-avx2}.exe $d/build/windows-avx2/
           cp -r build/web/site $d/build/web/
           cp scripts/windows/{kepyur.ps1,watch.cmd,hdz-debug.ps1} $d/scripts/windows/
           cp Open58-Web.bat Open58-Web-AVX2.bat Open58.bat LICENSE THIRD_PARTY_NOTICES.md $d/

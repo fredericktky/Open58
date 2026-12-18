@@ -1,160 +1,11 @@
 // Reactive state + WebSocket client for a single adapter feed served by kepyur-host.exe.
 import { parseStatus, pictureAspect } from './status.js';
 import { ANALOG, HDZERO, DIV_ONE, DIV_COMBINE, DIV_BEST } from './kinds.js';
+import { createCanvasRenderer } from './canvasRenderer.js';
+import { parseKpFrame } from './kpFrame.js';
 
-const VERTEX_SRC = `
-  attribute vec2 a_pos;
-  varying vec2 v_uv;
-  void main() {
-    v_uv = vec2(a_pos.x * 0.5 + 0.5, 0.5 - a_pos.y * 0.5);
-    gl_Position = vec4(a_pos, 0.0, 1.0);
-  }
-`;
-const FRAGMENT_SRC = `
-  precision mediump float;
-  uniform sampler2D u_tex;
-  varying vec2 v_uv;
-  void main() {
-    gl_FragColor = vec4(texture2D(u_tex, v_uv).rgb, 1.0);
-  }
-`;
-
-// Frames uploaded to a WebGL texture straight from the WebSocket buffer (no copy in JavaScript). Survives a lost
-// GPU context: frames are skipped while it is lost and the resources are made again when the browser restores it.
-// Returns null when WebGL is not available (the caller falls back to 2D).
-function createWebGLRenderer(c) {
-  const opts = { alpha: false, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false,
-    powerPreference: 'high-performance' };
-  const gl = c.getContext('webgl2', opts) || c.getContext('webgl', opts);
-  if (!gl) return null;
-
-  let prog = null, vbo = null, tex = null;
-  let texW = 0, texH = 0;
-  let ready = false;
-
-  const compile = (type, src) => {
-    const s = gl.createShader(type);
-    gl.shaderSource(s, src);
-    gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-      console.error('kepyur: WebGL shader failed to compile:', gl.getShaderInfoLog(s));
-      gl.deleteShader(s);
-      return null;
-    }
-    return s;
-  };
-
-  // The program, the full-screen triangle and the texture; again after a context restore.
-  function setup() {
-    ready = false;
-    texW = texH = 0;
-    const vs = compile(gl.VERTEX_SHADER, VERTEX_SRC);
-    const fs = compile(gl.FRAGMENT_SHADER, FRAGMENT_SRC);
-    if (!vs || !fs) {
-      if (vs) gl.deleteShader(vs);
-      if (fs) gl.deleteShader(fs);
-      return false;
-    }
-    prog = gl.createProgram();
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.linkProgram(prog);
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      console.error('kepyur: WebGL program failed to link:', gl.getProgramInfoLog(prog));
-      gl.deleteProgram(prog);
-      prog = null;
-      return false;
-    }
-    gl.useProgram(prog);
-
-    vbo = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    const loc = gl.getAttribLocation(prog, 'a_pos');
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-
-    tex = gl.createTexture();
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-    ready = true;
-    return true;
-  }
-
-  const onLost = (e) => {
-    e.preventDefault(); // (tells the browser a restore is wanted)
-    ready = false;
-    console.warn('kepyur: WebGL context lost; frames are skipped until it is restored');
-  };
-  const onRestored = () => {
-    if (!setup()) console.error('kepyur: WebGL context restored, but the renderer could not be set up again');
-  };
-  c.addEventListener('webglcontextlost', onLost);
-  c.addEventListener('webglcontextrestored', onRestored);
-
-  if (!setup()) {
-    c.removeEventListener('webglcontextlost', onLost);
-    c.removeEventListener('webglcontextrestored', onRestored);
-    // (this canvas now has a WebGL context, so a 2D one cannot be had from it: the tile stays blank)
-    console.error('kepyur: WebGL renderer could not be set up; this feed cannot be drawn');
-    return null;
-  }
-
-  return {
-    draw(buf, w, h) {
-      if (!ready || gl.isContextLost()) return false;
-      const pixels = new Uint8Array(buf, 16, w * h * 4);
-      if (c.width !== w || c.height !== h) {
-        c.width = w;
-        c.height = h;
-      }
-      if (texW !== w || texH !== h) {
-        gl.viewport(0, 0, w, h);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-        texW = w;
-        texH = h;
-      } else {
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-      }
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      return true;
-    },
-    // Frees the GPU resources; the context itself is left as it is, so the same canvas can be attached again.
-    destroy() {
-      c.removeEventListener('webglcontextlost', onLost);
-      c.removeEventListener('webglcontextrestored', onRestored);
-      ready = false;
-      if (gl.isContextLost()) return;
-      gl.deleteTexture(tex);
-      gl.deleteBuffer(vbo);
-      gl.deleteProgram(prog);
-    },
-  };
-}
-
-// Without WebGL: ImageData over the WebSocket buffer (no copy in JavaScript) to a 2D canvas.
-function create2DRenderer(c) {
-  const ctx = c.getContext('2d', { alpha: false });
-  if (!ctx) return null;
-  return {
-    draw(buf, w, h) {
-      if (c.width !== w || c.height !== h) {
-        c.width = w;
-        c.height = h;
-      }
-      const pixels = new Uint8ClampedArray(buf, 16, w * h * 4);
-      ctx.putImageData(new ImageData(pixels, w, h), 0, 0);
-      return true;
-    },
-    destroy() {},
-  };
+function loadLowLatPref() {
+  try { return localStorage.getItem('kepyur-host:lowlat') === '1'; } catch { return false; }
 }
 
 export function createHostFeed(adapter, slotIndex) {
@@ -185,22 +36,30 @@ export function createHostFeed(adapter, slotIndex) {
     aspect: 4 / 3,
     watched: null, // { hz, kind }
     pilots: [],
-    diversity: 'combine', // 'one' | 'best' | 'combine' (fpvDROID's defaults: Combine, comb filter and Smooth lines on)
+    diversity: 'best', // 'one' | 'best' | 'combine' (default Best for lower CPU on both Analog and HDZero)
     comb: true,
     smooth: true,
     hide: true, // HDZero block hiding
+    lowLatency: loadLowLatPref(), // strip-by-strip low latency mode (KPST)
     paintedFps: 0,
+    viewers: 0,
+    previewPaused: false,
     testLine: null,
+    spectrum: null,
     attachCanvas,
+    setPreviewPaused,
     connect,
     disconnect,
     watch,
     scan,
     stopScan,
+    startSpectrum,
+    idle,
     setDiversity,
     setComb,
     setSmooth,
     setHide,
+    setLowLatency,
     streamTest,
     destroy,
   });
@@ -211,11 +70,19 @@ export function createHostFeed(adapter, slotIndex) {
       renderer = null;
     }
     if (c) {
-      renderer = createWebGLRenderer(c) || create2DRenderer(c);
-      if (renderer && pendingAck && ws && ws.readyState === WebSocket.OPEN) {
+      renderer = createCanvasRenderer(c);
+      if (renderer && !feed.previewPaused && pendingAck && ws && ws.readyState === WebSocket.OPEN) {
         pendingAck = false;
         ws.send('ack 0.10');
       }
+    }
+  }
+
+  function setPreviewPaused(paused) {
+    feed.previewPaused = !!paused;
+    if (!feed.previewPaused && renderer && pendingAck && ws && ws.readyState === WebSocket.OPEN) {
+      pendingAck = false;
+      ws.send('ack 0.10');
     }
   }
 
@@ -251,26 +118,19 @@ export function createHostFeed(adapter, slotIndex) {
   }
 
   function paintBinaryFrame(buf) {
-    if (buf.byteLength < 16) return;
-    const dv = new DataView(buf);
-    // Magic 'K','P','F','R'
-    if (dv.getUint8(0) !== 0x4b || dv.getUint8(1) !== 0x50 || dv.getUint8(2) !== 0x46 || dv.getUint8(3) !== 0x52) return;
-    const w = dv.getUint16(4, true);
-    const h = dv.getUint16(6, true);
-    const expected = 16 + w * h * 4;
-    if (w === 0 || h === 0 || buf.byteLength < expected) return;
+    const pkt = parseKpFrame(buf);
+    if (!pkt) return;
 
-    // Tile hidden (e.g. another feed is soloed): defer ack so kepyur-host pauses WebSocket frame sends.
-    if (!renderer) {
+    // Tile hidden (e.g. Solo mode) or OBS-only mode: defer ack so open58-host pauses sending frames to this tab.
+    if (!renderer || feed.previewPaused) {
       pendingAck = true;
       return;
     }
 
     const t0 = performance.now();
-    if (renderer.draw(buf, w, h)) paintedCount++;
+    if (renderer.draw(buf, pkt.w, pkt.h, pkt.y0, pkt.y1, pkt.offset) && pkt.isFrameEnd) paintedCount++;
     const paintMs = Math.max(0.1, performance.now() - t0);
-    const ts = Number(dv.getBigInt64(8, true));
-    const e2eMs = ts > 0 ? Date.now() - ts : paintMs;
+    const e2eMs = pkt.ts > 0 ? Date.now() - pkt.ts : paintMs;
     const ms = e2eMs >= paintMs && e2eMs < 5000 ? e2eMs : paintMs;
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(`ack ${ms.toFixed(2)}`);
@@ -299,6 +159,7 @@ export function createHostFeed(adapter, slotIndex) {
     } else if (msg.ev === 'status' && msg.st) {
       const st = msg.st;
       feed.raw = st;
+      if (msg.viewers != null) feed.viewers = msg.viewers;
       if (st.mac) feed.mac = st.mac;
       if (st.bus != null) feed.bus = st.bus;
       if (st.port) feed.port = st.port;
@@ -320,6 +181,8 @@ export function createHostFeed(adapter, slotIndex) {
       }
     } else if (msg.ev === 'osd') {
       feed.osd = msg;
+    } else if (msg.ev === 'spectrum') {
+      feed.spectrum = msg;
     }
   }
 
@@ -330,7 +193,7 @@ export function createHostFeed(adapter, slotIndex) {
     feed.error = '';
 
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    const url = `${proto}://${location.host}/ws/adapter?bus=${encodeURIComponent(feed.bus)}&port=${encodeURIComponent(feed.port)}`;
+    const url = `${proto}://${location.host}/ws/adapter?bus=${encodeURIComponent(feed.bus)}&port=${encodeURIComponent(feed.port)}&slot=${encodeURIComponent(feed.slot)}`;
     ws = new WebSocket(url);
     ws.binaryType = 'arraybuffer';
     ws.onmessage = onMessage;
@@ -370,6 +233,7 @@ export function createHostFeed(adapter, slotIndex) {
       await sendCmd(`comb ${feed.comb ? 1 : 0}`);
       await sendCmd(`smooth ${feed.smooth ? 1 : 0}`);
       await sendCmd(`hide ${feed.hide ? 1 : 0}`);
+      await sendCmd(`lowlat ${feed.lowLatency ? 1 : 0}`);
       feed.state = 'running';
 
       // Restore last watched channel for this adapter port if saved
@@ -403,6 +267,7 @@ export function createHostFeed(adapter, slotIndex) {
     feed.state = 'closed';
     feed.watched = null;
     feed.osdVisible = false;
+    feed.viewers = 0;
   }
 
   async function watch(hz, kind = ANALOG) {
@@ -422,6 +287,17 @@ export function createHostFeed(adapter, slotIndex) {
   async function stopScan() {
     if (feed.state !== 'running') return;
     await sendCmd('stop');
+  }
+
+  async function startSpectrum(startMhz = 5640, endMhz = 5960) {
+    if (feed.state !== 'running') return { ok: false, text: 'adapter not running' };
+    feed.spectrum = null;
+    return await sendCmd(`spectrum ${Math.round(startMhz * 1e6)} ${Math.round(endMhz * 1e6)}`);
+  }
+
+  async function idle() {
+    if (feed.state !== 'running') return;
+    await sendCmd('idle');
   }
 
   async function setDiversity(d) {
@@ -449,6 +325,13 @@ export function createHostFeed(adapter, slotIndex) {
     feed.hide = !!on;
     if (feed.state !== 'running') return;
     await sendCmd(`hide ${on ? 1 : 0}`);
+  }
+
+  async function setLowLatency(on) {
+    feed.lowLatency = !!on;
+    try { localStorage.setItem('kepyur-host:lowlat', feed.lowLatency ? '1' : '0'); } catch {}
+    if (feed.state !== 'running') return;
+    await sendCmd(`lowlat ${feed.lowLatency ? 1 : 0}`);
   }
 
   async function streamTest(rate = 1, secs = 15) {

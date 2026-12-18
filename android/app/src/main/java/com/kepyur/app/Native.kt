@@ -33,6 +33,12 @@ object Native {
     /** The standard 5.8 GHz channels as JSON, [{"name":"R1","mhz":5658}, ...]: for tuning to one by name. */
     @JvmStatic external fun channels(): String
     @JvmStatic external fun streamTest(rateSel: Int, seconds: Double)
+    /** Start continuous RF spectrum sweep over [startHz]..[endHz]. If span <= 40 MHz, streams live PSD without retuning. */
+    @JvmStatic external fun spectrum(startHz: Double, endHz: Double)
+    /** Put the radio in idle mode (stops watch/scan/spectrum). */
+    @JvmStatic external fun idle()
+    /** Poll the latest spectrum frame: meta = [start_mhz, end_mhz, floor_db, peak_db, bin_count]. Returns sequence number. */
+    @JvmStatic external fun spectrumData(meta: DoubleArray, bins: FloatArray): Int
     /** Analog: the rate watch uses (2 = 20 MS/s, 1 = 40 MS/s with the chip tuned beside the channel), from the next watch on. */
     @JvmStatic external fun setWatchRate(rateSel: Int)
     /** Gain from the next tune on: 999 = each system's own way (the default: analog a fixed gain that goes down while clipped, HDZero following

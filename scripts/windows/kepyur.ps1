@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $exe = Join-Path $root 'build\windows\kp_live.exe'
-$hostExe = Join-Path $root 'build\windows\kepyur-host.exe'
+$hostExe = Join-Path $root 'build\windows\open58-host.exe'
 $webSite = Join-Path $root 'build\web\site'
 $watch = Join-Path $PSScriptRoot 'watch.cmd'
 $lastFile = Join-Path $root 'build\windows\last-watch.txt'
@@ -389,7 +389,7 @@ while ($true) {
     '6' { Start-StreamTest $adapters }
     'W' {
       if (-not (Test-Path $hostExe)) {
-        Write-Host 'kepyur-host.exe is not built yet. Run scripts/build-windows.sh in Git Bash.' -ForegroundColor Red
+        Write-Host 'open58-host.exe is not built yet. Run scripts/build-windows.sh in Git Bash.' -ForegroundColor Red
       } elseif (-not (Test-Path (Join-Path $webSite 'index.html'))) {
         Write-Host 'Web UI is not built yet. In web\app, run: npm ci && npm run build' -ForegroundColor Red
       } else {

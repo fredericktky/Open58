@@ -284,6 +284,10 @@ public:
         "Sec-WebSocket-Accept: " + accept + "\r\n\r\n";
     int one = 1;
     setsockopt(_s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&one), sizeof one);
+    // Larger loopback buffers (4 MB) avoid dozens of TCP window round-trips per HDZero frame.
+    int buf_sz = 4 * 1024 * 1024;
+    setsockopt(_s, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char *>(&buf_sz), sizeof buf_sz);
+    setsockopt(_s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char *>(&buf_sz), sizeof buf_sz);
     return send_all(_s, resp.data(), resp.size());
   }
 
@@ -292,15 +296,14 @@ public:
   bool send_text(const std::string &text) { return send_frame(0x1, text.data(), text.size()); }
   bool send_binary(const void *data, size_t len) { return send_frame(0x2, data, len); }
 
-  // Send a binary WebSocket frame in one send() call: `buf` must have kFrameHeadroom writable bytes
-  // ahead of the `len`-byte payload starting at `buf + kFrameHeadroom`.
-  bool send_binary_with_headroom(uint8_t *buf, size_t len) {
-    std::lock_guard<std::mutex> l(_send_m);
-    if (_closed) return false;
+  // Write a binary WebSocket frame header into the headroom ahead of `buf + kFrameHeadroom`.
+  // Returns the byte offset inside `buf` where the WebSocket header begins (kFrameHeadroom - hlen).
+  static size_t write_binary_header(uint8_t *buf, size_t len) {
     size_t hlen = 2;
     if (len >= 126 && len <= 0xFFFFu) hlen = 4;
     else if (len > 0xFFFFu) hlen = 10;
-    uint8_t *hdr = buf + (kFrameHeadroom - hlen);
+    const size_t offset = kFrameHeadroom - hlen;
+    uint8_t *hdr = buf + offset;
     hdr[0] = 0x82u;  // FIN + binary opcode
     if (hlen == 2) {
       hdr[1] = static_cast<uint8_t>(len);
@@ -312,7 +315,21 @@ public:
       hdr[1] = 127;
       for (int i = 0; i < 8; i++) hdr[2 + i] = static_cast<uint8_t>((static_cast<uint64_t>(len) >> ((7 - i) * 8)) & 0xFFu);
     }
-    return send_all(_s, hdr, hlen + len);
+    return offset;
+  }
+
+  // Send a pre-framed binary WebSocket packet (header already written via write_binary_header) in one send() call.
+  bool send_preframed_binary(const uint8_t *buf, size_t offset, size_t total_len) {
+    std::lock_guard<std::mutex> l(_send_m);
+    if (_closed) return false;
+    return send_all(_s, buf + offset, total_len);
+  }
+
+  // Send a binary WebSocket frame in one send() call: `buf` must have kFrameHeadroom writable bytes
+  // ahead of the `len`-byte payload starting at `buf + kFrameHeadroom`.
+  bool send_binary_with_headroom(uint8_t *buf, size_t len) {
+    const size_t offset = write_binary_header(buf, len);
+    return send_preframed_binary(buf, offset, (kFrameHeadroom - offset) + len);
   }
 
   bool send_frame(uint8_t opcode, const void *data, size_t len) {

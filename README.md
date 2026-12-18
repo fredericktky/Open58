@@ -105,8 +105,8 @@ the browser cannot, and watches several adapters at once.
 
   | File | What it starts | Use it when |
   |---|---|---|
-  | `Open58-Web.bat` | `kepyur-host.exe`, the standard build, and the 1-4 feed view in your browser | Start here. Runs on any 64-bit Intel or AMD CPU. |
-  | `Open58-Web-AVX2.bat` | `kepyur-host-avx2.exe`, the same app built for newer CPUs (AVX2+FMA) | Your CPU is an Intel Haswell / AMD Ryzen or newer (about 2013 on): it can decode a little faster. If it closes at once, your CPU lacks AVX2: use `Open58-Web.bat`. |
+  | `Open58-Web.bat` | `open58-host.exe`, the standard build, and the 1-4 feed view in your browser | Start here. Runs on any 64-bit Intel or AMD CPU. |
+  | `Open58-Web-AVX2.bat` | `open58-host-avx2.exe`, the same app built for newer CPUs (AVX2+FMA) | Your CPU is an Intel Haswell / AMD Ryzen or newer (about 2013 on): it can decode a little faster. If it closes at once, your CPU lacks AVX2: use `Open58-Web.bat`. |
   | `Open58.bat` | A console menu around `kp_live.exe` | Scanning or watching one channel without the browser (needs ffplay). |
 
   Every build keeps the app off CPUs 0 and 1, where Windows runs the USB driver, so the adapter's stream is not

@@ -25,10 +25,14 @@ class AntennaSelect {
   // locked, reading_db: the front end's state now (Status::locked, Status::ant_snr_db[0]).
   // State carries across calls: any chunking gives the same output (for the same locked and reading_db).
   void process(int16_t *a, int16_t *b, size_t pairs, bool locked, float reading_db);
+  // Same as process(), when `b` has 2 * AntennaPrep::SKEW int16s of headroom ahead of it (avoids shifting `b`).
+  void process_ahead(int16_t *a, int16_t *b, size_t pairs, bool locked, float reading_db);
   int active() const { return sel_; }  // 0 = A, 1 = B
+  int fill() const { return fill_; }
   uint64_t switches() const { return switches_; }
 
  private:
+  void process_aligned(int16_t *a, const int16_t *b, size_t pairs, bool locked, float reading_db);
   void block_done(bool locked, float reading_db);
 
   AntennaPrep prep_;  // B lined up with A, receiving or not: a symbol sits at the same samples on both

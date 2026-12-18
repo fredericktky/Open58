@@ -262,6 +262,35 @@ template <int WD, int SENT, int DIAG, int VMAX>
   // the patterns' values on lines 0 to 3, read once (a store to o could be one to DCT, for all the compiler knows)
   f4 down[VMAX + 1];
   for (int v = 0; v <= VMAX; v++) down[v] = load4(DCT.d[v]);
+#if defined(__AVX2__)
+  static_assert(WD % 8 == 0);
+  constexpr int NV8 = WD / 8;
+  const auto along8 = [&](int v, int n) __attribute__((always_inline)) {
+    f8 acc = load8(h + 8 * n) * c[ZIGZAG_AT[v][0] / 4][ZIGZAG_AT[v][0] % 4];
+#pragma GCC unroll 8
+    for (int u = 1; u + v <= DIAG; u++)
+      if (const int k = ZIGZAG_AT[v][u]; k < SENT) acc += load8(h + u * WD + 8 * n) * c[k / 4][k % 4];
+    return acc;
+  };
+  const auto lines8 = [&](int i, int n, const f8 (&sum)[VMAX + 1]) __attribute__((always_inline)) {
+    f8 even = sum[0] * down[0][i], odd = sum[1] * down[1][i];
+#pragma GCC unroll 4
+    for (int v = 2; v <= VMAX; v += 2) even += sum[v] * down[v][i];
+#pragma GCC unroll 4
+    for (int v = 3; v <= VMAX; v += 2) odd += sum[v] * down[v][i];
+    const f8 top = even + odd, bottom = even - odd;
+    store8(o + i * stride + 8 * n, top);
+    store8(o + (7 - i) * stride + 8 * n, bottom);
+  };
+  f8 sum[NV8][VMAX + 1];
+#pragma GCC unroll 8
+  for (int v = 0; v <= VMAX; v++)
+#pragma GCC unroll 2
+    for (int n = 0; n < NV8; n++) sum[n][v] = along8(v, n);
+  for (int i = 0; i < 4; i++)
+    for (int n = 0; n < NV8; n++) lines8(i, n, sum[n]);
+  (void)NV;
+#else
   // along the lines: vertical frequency v's sum of its coefficients' patterns, on columns 4n to 4n + 3
   const auto along = [&](int v, int n) __attribute__((always_inline)) {
     f4 acc = load4(h + 4 * n) * c[ZIGZAG_AT[v][0] / 4][ZIGZAG_AT[v][0] % 4];
@@ -303,6 +332,7 @@ template <int WD, int SENT, int DIAG, int VMAX>
   for (int i = 0; i < 4; i++)
     for (int n = 0; n < NV; n++) lines(i, n, sum[n]);
 #endif
+#endif
 }
 
 // One line of a picture row to pixels: w (a multiple of 8) values of brightness - 128 and of the two colour
@@ -343,6 +373,23 @@ inline int16x8_t fixed8(const float *p, float32x4_t magic) {
     px.val[1] = vqshrun_n_s16(g, FIX_BITS);
     px.val[2] = vqshrun_n_s16(vqaddq_s16(vqaddq_s16(L, b), vqdmulhq_n_s16(b, FIX_B)), FIX_BITS);
     vst4_u8(out, px);  // R, G, B, 255, pixel by pixel
+  }
+}
+#elif defined(__AVX2__)
+// Eight values as levels: clipped, then truncated.
+inline i8 level8(f8 v) {
+  v = v < 0.0f ? f8{} : v;
+  v = v > 255.0f ? f8{255.0f, 255.0f, 255.0f, 255.0f, 255.0f, 255.0f, 255.0f, 255.0f} : v;
+  return __builtin_convertvector(v, i8);
+}
+
+// Eight pixels a pass on AVX2.
+[[gnu::noinline]] void colour_line(const float *y, const float *cb, const float *cr, uint8_t *out, int w) {
+  const i8 alpha = {-0x1000000, -0x1000000, -0x1000000, -0x1000000, -0x1000000, -0x1000000, -0x1000000, -0x1000000};
+  for (int x = 0; x < w; x += 8) {
+    const f8 L = load8(y + x) + 128.0f, b = load8(cb + x), r = load8(cr + x);
+    const i8 px = level8(L + KR * r) | level8(L - KGB * b - KGR * r) << 8 | level8(L + KB * b) << 16 | alpha;
+    __builtin_memcpy(out + 4 * x, &px, sizeof px);
   }
 }
 #else

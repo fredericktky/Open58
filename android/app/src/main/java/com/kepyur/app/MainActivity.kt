@@ -387,9 +387,38 @@ open class MainActivity : Activity() {
     }
 
     internal var tune: TuneScreen? = null
+    internal var spectrumScreen: SpectrumScreen? = null
+    private var preSpectrumWatch: Tuned? = null
     internal var watched: Tuned? = null   // from the last status, for the tune screen's tuned cell
 
     internal open fun closeTune() { tune?.let { root.removeView(it) }; tune = null }
+
+    internal open fun closeSpectrum(resume: Boolean = true) {
+        val s = spectrumScreen ?: return
+        root.removeView(s)
+        spectrumScreen = null
+        val prev = preSpectrumWatch
+        preSpectrumWatch = null
+        if (resume && state == AppState.RUNNING) {
+            if (prev != null) watch(prev.hz, prev.kind)
+            else Native.idle()
+        }
+    }
+
+    internal open fun openSpectrum() {
+        if (state != AppState.RUNNING || spectrumScreen != null) return
+        controls.hide()
+        preSpectrumWatch = watched
+        val centerMhz = (watched?.hz ?: watchingHz).takeIf { it > 5e9 }?.div(1e6) ?: 5800.0
+        val initKind = watched?.kind ?: watchingKind
+        val s = SpectrumScreen(
+            this, channels, centerMhz, initKind,
+            onTune = { picked -> closeSpectrum(resume = false); pick(picked) },
+            onBack = { closeSpectrum(resume = true) },
+        )
+        spectrumScreen = s
+        root.addView(s, root.indexOfChild(card), FrameLayout.LayoutParams(-1, -1))
+    }
 
     internal fun newTune(ctx: Context) = TuneScreen(ctx, channels, prefs.recent, watched,
         { picked -> closeTune(); pick(picked) },
@@ -420,7 +449,10 @@ open class MainActivity : Activity() {
 
     private val osdPoll = object : Runnable {
         override fun run() {
-            if (state == AppState.RUNNING && watchingKind == Native.HDZERO) osd.poll()
+            if (state == AppState.RUNNING) {
+                if (spectrumScreen != null) spectrumScreen?.poll()
+                else if (watchingKind == Native.HDZERO) osd.poll()
+            }
             ui.postDelayed(this, 50)
         }
     }
@@ -460,8 +492,8 @@ open class MainActivity : Activity() {
         placeControls(letterboxDp)
         stripes.show(v.edge, v.pulse)
         staticView.running = v.showStatic
-        // the usb test runs idle: the panel stays out of its way
-        val sheet = if (testRunning) Sheet.NONE else sheetFor(state, m, flying)
+        // the usb test and spectrum analyzer run without forcing the channel panel open
+        val sheet = if (testRunning || spectrumScreen != null || m == "spectrum") Sheet.NONE else sheetFor(state, m, flying)
         if (m == "watch") { if (started) flying = true } else if (sheet == Sheet.PANEL) flying = false
         panelHeld = sheet == Sheet.PANEL
         panel.closable = !panelHeld
@@ -481,7 +513,7 @@ open class MainActivity : Activity() {
     // ---------------------------------------------------------------------------------------- UI
     private fun setState(s: AppState) {
         state = s
-        if (s != AppState.RUNNING) { closeTune(); closeSettings() }
+        if (s != AppState.RUNNING) { closeTune(); closeSpectrum(resume = false); closeSettings() }
         if (s != AppState.RUNNING) { controls.hide(); if (panelShown) showPanel(false) }   // no stale panel after a replug
         if (s == AppState.RUNNING || unplugged) card.hide() else {   // unplugged mid-flight: the video view's own warning, no card
             card.visibility = View.VISIBLE
@@ -553,7 +585,7 @@ open class MainActivity : Activity() {
         }
         root.addView(stats, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { setMargins(dpi(14f), dpi(14f), 0, 0) })
         // under the controls, so Tune, Stats and Settings stay reachable while it is up
-        controls = Controls(this, { showPanel(true) }, { statsOn = !statsOn; controls.setStats(statsOn) }, { openSettings() })
+        controls = Controls(this, { showPanel(true) }, { openSpectrum() }, { statsOn = !statsOn; controls.setStats(statsOn) }, { openSettings() })
         root.addView(controls, FrameLayout.LayoutParams(-2, -2))
 
         // width 0 until the first layout sizes it, so it never flashes in
@@ -619,7 +651,7 @@ open class MainActivity : Activity() {
     }
 
     internal fun newPanel(ctx: Context) = ChannelPanel(ctx, { p -> pick(Tuned(p.mhz * 1e6, p.kind)) }, { scanFor(it) }, { Native.stopScan() },
-        { openTune() }, { showPanel(false) }, { pick(it) }, { openSettings() })
+        { openTune() }, { openSpectrum() }, { showPanel(false) }, { pick(it) }, { openSettings() })
 
     internal val prefs by lazy { Prefs(this) }
 
@@ -631,6 +663,7 @@ open class MainActivity : Activity() {
     override fun onBackPressed() {
         when {
             settings != null -> closeSettings()
+            spectrumScreen != null -> closeSpectrum(resume = true)
             tune != null -> { closeTune(); showPanel(true) }
             panelShown && !panelHeld -> showPanel(false)
             else -> @Suppress("DEPRECATION") super.onBackPressed()

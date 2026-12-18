@@ -85,10 +85,9 @@ Each item's status says whether it is open, implemented but not yet measured on 
   - In `libusb_windows.cmake`: patch `windows_iocp_thread` (same build-time patch mechanism as `RAW_IO`) to set `THREAD_PRIORITY_HIGHEST` (or `TIME_CRITICAL`) on startup.
 
 ### 3.2 Batch WinUSB IOCP completions with `GetQueuedCompletionStatusEx`
-- **Status:** Open — High impact on kernel CPU
+- **Status:** Implemented, not measured
 - **Where:** `third_party/libusb/libusb/os/windows_common.c` (`windows_iocp_thread`), patched via `native/cmake/libusb_windows.cmake`
-- **Cause:** RTL8822B's 14-bit C2H descriptor limits transfers to 16 KiB (5 transfers per 64 KiB bank = ~24,414 transfers/sec/adapter at 40 MS/s, ~12,207/sec at 20 MS/s). `windows_iocp_thread` currently calls `GetQueuedCompletionStatus` **one transfer at a time**, taking `open_devs_lock` + `dev_handle->lock` and calling `SetEvent` for every single completion, creating ~180k kernel transitions/sec on 3× analog (~490k/sec on 4× HDZero).
-- **Planned fix:** Patch `windows_iocp_thread` in `libusb_windows.cmake` to use `GetQueuedCompletionStatusEx` (batching up to 32 entries per syscall), removing all matched transfers under one lock acquisition and signaling `ctx->event` once per batch.
+- **Implemented:** Patched `windows_iocp_thread` to dequeue up to 32 `OVERLAPPED_ENTRY` completions per `GetQueuedCompletionStatusEx` syscall, holding `open_devs_lock` and `dev_handle->lock` once per batch and signaling `ctx->event` once per batch.
 
 ### 3.3 Stop or throttle idle adapters (currently streaming 40 MS/s while `Mode::Idle`)
 - **Status:** Open — High impact for multi-adapter hubs & CPU
@@ -114,22 +113,14 @@ Each item's status says whether it is open, implemented but not yet measured on 
   - `Kepyur-Web-AVX2.bat` (launches `kepyur-host-avx2.exe` alongside `Kepyur-Web.bat` for A/B testing; `/api/info` and the Web UI top bar show `SSE2` vs. `AVX2+FMA`)
 
 ### 4.2 Widen explicit `f4` SIMD loops to `f8` (AVX2) in HDZero hot paths
-- **Status:** Open — High impact for 2–4× HDZero
-- **Where:**
-  - `native/dsp/vec.h`
-  - `native/dsp/hdz/resample.cpp` (24-tap polyphase FIR, ~33% of 1-ant HDZero DSP)
-  - `native/dsp/hdz/blocks.cpp` (`idct<8>` and `idct<16>`, ~25% of 1-ant HDZero DSP)
-- **Planned fix:**
-  - Under `#ifdef __AVX2__`, add 8-float `f8` helpers in `vec.h` so `Resampler` computes 24 taps in 3 AVX2 FMAs (instead of 6 SSE2 ops) and `idct<8>`/`idct<16>` run in 1–2 YMM registers.
-  - Add a zero-offset fast path in `Resampler::process_at` when `cycles_per_sample_ == 0` (skips oscillator + complex multiply on zero-offset channels: R7, E1, F1, F2, F4).
+- **Status:** Implemented, not measured
+- **Where:** `native/dsp/hdz/vec.h`, `native/dsp/hdz/resample.cpp`, `native/dsp/hdz/blocks.cpp`
+- **Implemented:** Added AVX2 `f8`/`i8` helpers in `native/dsp/hdz/vec.h`, widened the 24-tap polyphase FIR, `idct<8>`/`idct<16>`, and `colour_line` to 8-wide AVX2, and added a zero-offset fast path (`mix_zero_offset`) in `Resampler::process_at` when `cycles_per_sample_ == 0`.
 
 ### 4.3 Vectorize HDZero `unpack16`/`unpack16b` and trim `Best` diversity work
-- **Status:** Open — Medium impact
-- **Where:** `native/radio/watch_hdz.cpp` (lines 34–59, 219–233) & `native/dsp/hdz/select.cpp`
-- **Cause:**
-  - Unlike `watch_analog.cpp`'s split 32-bit `unpack()` (which auto-vectorizes 2.5× faster), `watch_hdz.cpp`'s `unpack16`/`unpack16b` unpack 64-bit words in one interleaved loop.
-  - In `Diversity::Best`, both antennas are fully unpacked and `AntennaPrep` shifts all 8,192 samples of path B every bank, even though `AntennaSelect` only measures `STAT = 512` of every 4,096 samples on the inactive antenna.
-- **Planned fix:** Rewrite `unpack16`/`unpack16b` with split 32-bit loops; in `Best` mode, only unpack the `STAT` measurement window + `SKEW` tail samples for the inactive antenna.
+- **Status:** Implemented, not measured
+- **Where:** `native/radio/watch_hdz.cpp`, `native/dsp/hdz/select.h`, `native/dsp/hdz/select.cpp`
+- **Implemented:** Rewrote `unpack16`/`unpack16b` with split 32-bit vectorisable loops, added `AntennaSelect::process_ahead` (avoiding the 32 KB `AntennaPrep` shift per bank), and skipped unpacking the inactive antenna outside its `STAT` windows (+ `SKEW` tail) when locked cleanly in `Best` mode.
 
 ---
 
@@ -141,10 +132,9 @@ Each item's status says whether it is open, implemented but not yet measured on 
 - **Implemented:** Removed `_assemble` and the per-pixel `| 0xff000000u` pass; `on_frame` now copies once into a decoder-owned `_staging` buffer (outside `_fm`) with 10 bytes of WebSocket header headroom, swaps O(1) into `_pending`, and `frame_loop` sends header + payload in one `send()` call.
 
 ### 5.2 Tune Winsock loopback buffers & enable `SIO_LOOPBACK_FAST_PATH`
-- **Status:** Open — Medium impact
-- **Where:** `native/tools/ws_server.h` (`Connection::upgrade`)
-- **Cause:** Default 64 KB Winsock TCP buffers require ~43 loopback round-trips per 2.76 MB HDZero frame.
-- **Planned fix:** Set `SO_SNDBUF` / `SO_RCVBUF` to 4 MB and enable `SIO_LOOPBACK_FAST_PATH` on Windows loopback sockets.
+- **Status:** Implemented, not measured
+- **Where:** `native/tools/ws_server.h` (`Connection::upgrade`) & `native/tools/kepyur_host.cpp` (listening socket)
+- **Implemented:** Set `SO_SNDBUF` / `SO_RCVBUF` to 4 MB on WebSocket sockets and enabled `SIO_LOOPBACK_FAST_PATH` on the Windows listening socket.
 
 ### 5.3 Eliminate JS pixel copy, move `FeedTile` to WebGL2, and pause hidden feeds in Solo mode
 - **Status:** Implemented, not measured (RGBX WebGL2 + zero-copy 2D fallback + Solo pause; YUV420 wire format remains a future option)
@@ -161,6 +151,17 @@ Each item's status says whether it is open, implemented but not yet measured on 
 - **Where:** `web/app/src/HostView.svelte` (`refreshAdapters`, line 69)
 - **Cause:** While an adapter is in `state === 'opening'` during USB 2 → USB 3 re-enumeration, its `feed.port` is still the USB 2 port while `/api/adapters` already lists the new USB 3 port.
 
+### 5.6 Low latency: send the picture in strips, not whole frames (future upgrade)
+- **Status:** Implemented, not measured (KPST strip protocol + `lowlat 0|1` command + WebGL2/2D strip rendering + UI toggle)
+- **Where:** `native/tools/kepyur_host.cpp` (`on_frame`, `frame_loop`), `web/app/src/lib/hostFeed.svelte.js` (`paintBinaryFrame`, the WebGL2 / 2D renderers)
+- **Cause:** The decoder already hands out the picture in strips of about 2 ms (`Frame::y0`, `y1`; Settings → Video → Low latency on Android and Quest, about 13 ms glass-to-glass on a Quest 3S with HDZero). `on_frame` copies each strip into `_staging` but returns until `y1 == height`, so the browser only ever gets whole frames: at least one frame (about 17 ms at 60 fps, 20 ms PAL) of extra delay, plus the WebSocket and the browser's own paint.
+- **Planned fix:**
+  - `kepyur-host`: a low latency option per feed that sends each strip as it is decoded, as a `KPFR`-style message with `y0`, `y1` and only those rows (a backlog dropped, not sent late).
+  - Web UI: paint only those rows (`texSubImage2D` of the strip's rows in WebGL2, `putImageData` with a dirty rectangle in the 2D fallback); a toggle in Settings, as on Android.
+  - Optional, as in PlayRX (`github.com/scerstt/PlayRX`, `src/lowlat/lowlat_win.cpp`): the low latency feed's USB / DSP / decode threads in the MMCSS "Pro Audio" class, short queues, and "pause other feeds" so that feed gets the CPU. PlayRX draws each line in a native window instead of a browser, which a browser cannot fully match.
+- **Trade-off:** a seam can show across fast motion (new top, older bottom), as on Android.
+- **Verification:** compare the `display` latency (`5.4`) with the option on and off on one analog and one HDZero feed, and check the CPU of `kepyur-host` and the browser with four feeds.
+
 ---
 
 ## Suggested Implementation Order
@@ -173,3 +174,5 @@ Each item's status says whether it is open, implemented but not yet measured on 
    - `5.1` (zero-copy `kepyur-host` frame send) + `5.2` (Winsock loopback tuning) + `5.3` (WebGL2 + Solo pause) + `5.4` (true display latency)
    - `3.2` (`GetQueuedCompletionStatusEx` batching in `libusb_windows.cmake`)
    - `4.2` (AVX2 `f8` resampler/IDCT + `offset_hz == 0` fast path) + `4.3` (vectorized `unpack16` + `Best` diversity trim)
+3. **Later (future upgrade):**
+   - `5.6` (low latency strips from `kepyur-host` to the browser)

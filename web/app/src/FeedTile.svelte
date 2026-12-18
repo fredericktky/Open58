@@ -9,7 +9,9 @@
     channels = [],
     solo = false,
     showStats = false,
+    obsOnly = false,
     ontune = () => {},
+    onresume = () => {},
     onsolo = () => {},
     onremove = () => {},
   } = $props();
@@ -25,6 +27,7 @@
   const locked = $derived(rs?.mode === 'watch' && watchInfo?.locked === true);
   const scanning = $derived(rs?.mode === 'scan');
   const testing = $derived(rs?.mode === 'test');
+  const analyzing = $derived(rs?.mode === 'spectrum');
   const bars = $derived(watchInfo?.bars ?? 0);
   const isHdz = $derived((feed.watched?.kind ?? watchInfo?.kind) === HDZERO);
 
@@ -58,11 +61,12 @@
     height="484"
     class="video"
     class:dim={!locked}
+    class:paused={obsOnly}
     style:width="{pw}px"
     style:height="{ph}px"
   ></canvas>
 
-  {#if feed.osdVisible && feed.osd}
+  {#if !obsOnly && feed.osdVisible && feed.osd}
     <div class="osd-wrap">
       <OsdView osd={feed.osd} width={w} height={h} pictureHeight={ph} />
     </div>
@@ -78,6 +82,9 @@
         {#if feed.watched}
           <span class="sys-pill" class:hdz={isHdz}>{isHdz ? 'HDZ' : 'ANA'}</span>
         {/if}
+        {#if feed.lowLatency}
+          <span class="ll-pill" title="Low latency strip mode active">LL</span>
+        {/if}
         {#if locked}
           <span class="bars" aria-label="Signal {bars} of 4">
             {#each [1, 2, 3, 4] as b}
@@ -85,6 +92,11 @@
             {/each}
           </span>
           <span class="fps">{Math.round(watchInfo?.fps ?? feed.paintedFps)} fps</span>
+        {/if}
+        {#if feed.viewers > 0}
+          <span class="obs-live" title="{feed.viewers} OBS viewer{feed.viewers === 1 ? '' : 's'} connected">
+            OBS · {feed.viewers}
+          </span>
         {/if}
       {/if}
     </div>
@@ -126,10 +138,26 @@
       <div class="sub">{feed.pilots.length} pilot{feed.pilots.length === 1 ? '' : 's'} found so far</div>
       <button class="btn" onclick={() => feed.stopScan()}>Stop & Watch</button>
     </div>
+  {:else if feed.state === 'running' && analyzing}
+    <div class="center-card subtle">
+      <div class="title">Spectrum Analyzer active</div>
+      <div class="sub">Sweeping 5.8 GHz on Feed #{feed.slot + 1}</div>
+    </div>
   {:else if feed.state === 'running' && testing}
     <div class="center-card">
       <div class="title">Stream test</div>
       <div class="sub mono">{feed.testLine ?? 'Starting…'}</div>
+    </div>
+  {:else if feed.state === 'running' && obsOnly}
+    <div class="center-card subtle">
+      <div class="title">OBS only · preview paused</div>
+      <div class="sub">
+        {channelText} · {feed.viewers > 0 ? `${feed.viewers} OBS viewer${feed.viewers === 1 ? '' : 's'} live` : 'Waiting for OBS viewer'}
+      </div>
+      <div class="actions">
+        <button class="btn primary" onclick={onresume}>Resume preview</button>
+        <button class="btn" onclick={ontune}>Tune</button>
+      </div>
     </div>
   {:else if feed.state === 'running' && !locked}
     <div class="center-card subtle">
@@ -175,6 +203,7 @@
 
   .video { display: block; background: var(--void); }
   .video.dim { opacity: 0.25; }
+  .video.paused { opacity: 0; }
   .osd-wrap { position: absolute; inset: 0; pointer-events: none; }
 
   .hud-top {
@@ -208,10 +237,21 @@
   .sys-pill.hdz {
     background: rgb(185 166 255 / 18%); color: var(--hdzero); border-color: rgb(185 166 255 / 40%);
   }
+  .ll-pill {
+    font-family: var(--mono); font-size: 10px; font-weight: 600;
+    padding: 1px 5px; border-radius: 4px;
+    background: rgb(255 181 71 / 16%); color: var(--caution); border: 1px solid rgb(255 181 71 / 40%);
+  }
   .bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; padding: 0 2px; }
   .bar { width: 3px; border-radius: 1px; background: var(--bar-off); display: block; }
   .bar.on { background: var(--accent); }
   .fps { font-family: var(--mono); font-size: 11px; color: var(--text2); }
+  .obs-live {
+    font-family: var(--mono); font-size: 10px; font-weight: 600;
+    padding: 1px 6px; border-radius: 4px;
+    background: rgb(62 214 134 / 16%); color: #5ce89e; border: 1px solid rgb(62 214 134 / 42%);
+    white-space: nowrap;
+  }
 
   .chip {
     font-size: 11px; font-weight: 500;

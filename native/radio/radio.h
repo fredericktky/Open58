@@ -49,6 +49,15 @@ namespace kp {
 
 enum class Diversity { One, Combine, Best };
 
+struct SpectrumFrame {
+  uint32_t seq = 0;
+  double start_hz = 0;
+  double end_hz = 0;
+  float floor_db = 0;
+  float peak_db = 0;
+  std::vector<float> bins_db;
+};
+
 class Radio {
 public:
   using Clock = std::chrono::steady_clock;
@@ -75,6 +84,10 @@ public:
   // Tune to hz and decode it as `kind`. Needs no scan and nothing has to be there.
   void watch(double hz, Kind kind);
   void stream_test(int rate_sel, double seconds);
+  // Continuous RF spectrum sweep over [start_hz, end_hz]. If the span is <= the adapter's sample rate (40 MHz),
+  // stays tuned to the midpoint and streams live PSD without retuning.
+  void spectrum(double start_hz = 5640e6, double end_hz = 5960e6);
+  uint32_t spectrum_data(SpectrumFrame &out) const;
   void idle();
   // End a scan now: watch what it has found so far (as when it finishes), else idle. No-op outside a scan.
   void stop_scan();
@@ -177,7 +190,7 @@ public:
 #endif
 
 private:
-  enum class Mode { Idle, Scan, Watch, Test };
+  enum class Mode { Idle, Scan, Watch, Test, Spectrum };
   struct Bank {
     std::vector<uint8_t> data;
     uint64_t seq;
@@ -202,6 +215,8 @@ private:
   ScanStep scan_next();  // the step in hand, done capturing; starts the retune to the one after it
   void scan_found(const std::vector<Pilot> &found);  // a step's sightings into the list; after the last step, what next
   void handle_test(Bank &b);
+  void begin_spectrum();
+  void handle_spectrum(Bank &b);
   // Debug recording, by the watch in hand: record_begin gives how many of this bank's ns samples to write to
   // _rec (and _rec_b), 0 when none; record_wrote closes the take when it is complete.
   size_t record_begin(const Bank &b, size_t ns, bool two);
@@ -304,6 +319,23 @@ private:
   int64_t _test_t0_ms = 0, _test_end_ms = 0;
   double _test_fs = 0;
   std::string _test_result;
+  // spectrum analyzer
+  double _spec_req_start = 5640e6, _spec_req_end = 5960e6;  // under _m
+  std::vector<double> _spec_plan;
+  size_t _spec_step = 0;
+  int _spec_settle = 0;
+  int _spec_rate = 1;
+  double _spec_fs = 40e6;
+  double _spec_step_hz = 20e6;
+  double _spec_start_hz = 5640e6, _spec_end_hz = 5960e6;
+  bool _spec_single = false;
+  int64_t _spec_last_pub_ms = 0;
+  std::unique_ptr<Psd> _spec_psd;
+  std::vector<cf> _spec_iq;
+  size_t _spec_have = 0, _spec_need = 0;
+  std::vector<float> _spec_bins;
+  std::vector<uint8_t> _spec_valid;
+  SpectrumFrame _spec_out;  // under _m
   // load
   double _busy_s = 0, _load = 0;
   // under _m: each thread's cpu time over the wall clock, beside its load (busy by the wall clock). Load well over

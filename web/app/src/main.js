@@ -2,6 +2,7 @@ import { mount } from 'svelte';
 import './theme.css';
 import App from './App.svelte';
 import HostView from './HostView.svelte';
+import ObsView from './ObsView.svelte';
 
 async function boot() {
   const q = new URLSearchParams(location.search);
@@ -12,11 +13,12 @@ async function boot() {
       const r = await fetch('./api/info', { cache: 'no-store', signal: AbortSignal.timeout(800) });
       if (r.ok) {
         const info = await r.json();
-        if (info?.host === 'kepyur-host') useHost = true;
+        if (info?.host === 'open58-host' || info?.host === 'kepyur-host') useHost = true;
       }
     } catch {}
   }
-  mount(useHost ? HostView : App, { target: document.getElementById('app') });
+  const Root = useHost ? (q.has('obs') ? ObsView : HostView) : App;
+  mount(Root, { target: document.getElementById('app') });
 }
 
 boot();

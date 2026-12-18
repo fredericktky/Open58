@@ -30,32 +30,43 @@ float ms_between(Radio::Clock::time_point a, Radio::Clock::time_point b) {
   return std::chrono::duration<float, std::milli>(b - a).count();
 }
 
+// Split 32-bit unpack helpers (matching watch_analog.cpp's vectorisable layout): 12-bit signed fields at
+// bits 0, 12 (path A) and 24, 36 (path B), scaled by 16 (LA value x 16 = .cs16 format).
+void unpack16_a_range(const uint8_t *__restrict p, int16_t *__restrict out, size_t start, size_t end) {
+  for (size_t i = start; i < end; i++) {
+    uint32_t lo;
+    __builtin_memcpy(&lo, p + 8 * i, 4);
+    out[2 * i] = static_cast<int16_t>(static_cast<int32_t>(lo << 20) >> 16);
+    out[2 * i + 1] = static_cast<int16_t>(static_cast<int32_t>(lo << 8) >> 16);
+  }
+}
+
+void unpack16_b_range(const uint8_t *__restrict p, int16_t *__restrict out, size_t start, size_t end) {
+  for (size_t i = start; i < end; i++) {
+    uint32_t lo, hi;
+    __builtin_memcpy(&lo, p + 8 * i, 4);
+    __builtin_memcpy(&hi, p + 8 * i + 4, 4);
+    const uint32_t x = lo >> 24 | hi << 8;  // bits 24 .. 55
+    out[2 * i] = static_cast<int16_t>(static_cast<int32_t>(x << 20) >> 16);
+    out[2 * i + 1] = static_cast<int16_t>(static_cast<int32_t>(x << 8) >> 16);
+  }
+}
+
 // One bank of LA words -> int16 I, Q as wsdr_probe writes .cs16 (the LA value x 16): what the decoder was checked on.
 void unpack16(const std::vector<uint8_t> &data, std::vector<int16_t> &out) {
   const size_t ns = data.size() / 8;
   out.resize(2 * ns);
-  const uint8_t *p = data.data();
-  for (size_t i = 0; i < ns; i++) {
-    uint64_t w;
-    std::memcpy(&w, p + 8 * i, 8);
-    out[2 * i] = static_cast<int16_t>(wsdr::la_i(w) * 16);
-    out[2 * i + 1] = static_cast<int16_t>(wsdr::la_q(w) * 16);
-  }
+  unpack16_a_range(data.data(), out.data(), 0, ns);
 }
 
 // The same with path B beside it: the 8812BU's word carries both antennas (wifi-sdr stream_cu.h).
-void unpack16b(const std::vector<uint8_t> &data, std::vector<int16_t> &a, std::vector<int16_t> &b) {
+void unpack16b(const std::vector<uint8_t> &data, std::vector<int16_t> &a, std::vector<int16_t> &b,
+               size_t b_headroom_pairs = 0) {
   const size_t ns = data.size() / 8;
-  a.resize(2 * ns), b.resize(2 * ns);
-  const uint8_t *p = data.data();
-  for (size_t i = 0; i < ns; i++) {
-    uint64_t w;
-    std::memcpy(&w, p + 8 * i, 8);
-    a[2 * i] = static_cast<int16_t>(wsdr::la_i(w) * 16);
-    a[2 * i + 1] = static_cast<int16_t>(wsdr::la_q(w) * 16);
-    b[2 * i] = static_cast<int16_t>(wsdr::path_b_i(w, false) * 16);
-    b[2 * i + 1] = static_cast<int16_t>(wsdr::path_b_q(w, false) * 16);
-  }
+  a.resize(2 * ns);
+  b.resize(2 * (b_headroom_pairs + ns));
+  unpack16_a_range(data.data(), a.data(), 0, ns);
+  unpack16_b_range(data.data(), b.data() + 2 * b_headroom_pairs, 0, ns);
 }
 }  // namespace
 
@@ -216,19 +227,49 @@ void Radio::watch_hdz(Bank &b) {
     _faults.add(now_ms());
   }
   _gen_seen = b.gen;
-  if (_two || _best) unpack16b(b.data, _hiq, _hiq_b);
-  else unpack16(b.data, _hiq);
+  constexpr size_t kSkew = hdz::AntennaPrep::SKEW;
+  const size_t ns_bank = b.data.size() / 8;
+  const bool best_fast = _best && !_rec && _fe_locked && _fe_reading >= hdz::AntennaSelect::kWeakDb &&
+                         _sel.fill() == 0 && (ns_bank % hdz::AntennaSelect::BLOCK) == 0 && ns_bank >= kSkew;
+  if (best_fast) {
+    // Locked on a clean signal in Best mode: AntennaSelect will not switch mid-bank, so only unpack the
+    // active antenna in full and the inactive antenna on its STAT measurement windows (+ SKEW tail for B).
+    _hiq.resize(2 * ns_bank);
+    _hiq_b.resize(2 * (kSkew + ns_bank));
+    int16_t *const b_dst = _hiq_b.data() + 2 * kSkew;
+    const uint8_t *const raw = b.data.data();
+    constexpr size_t kBlock = hdz::AntennaSelect::BLOCK, kStat = hdz::AntennaSelect::STAT;
+    if (_sel.active() == 0) {
+      unpack16_a_range(raw, _hiq.data(), 0, ns_bank);
+      for (size_t off = 0; off < ns_bank; off += kBlock) {
+        const size_t s0 = off >= kSkew ? off - kSkew : 0;
+        unpack16_b_range(raw, b_dst, s0, std::min(ns_bank, off + kStat));
+      }
+      unpack16_b_range(raw, b_dst, ns_bank - kSkew, ns_bank);
+    } else {
+      unpack16_b_range(raw, b_dst, 0, ns_bank);
+      for (size_t off = 0; off < ns_bank; off += kBlock) {
+        unpack16_a_range(raw, _hiq.data(), off, std::min(ns_bank, off + kStat));
+      }
+    }
+  } else if (_best) {
+    unpack16b(b.data, _hiq, _hiq_b, kSkew);
+  } else if (_two) {
+    unpack16b(b.data, _hiq, _hiq_b);
+  } else {
+    unpack16(b.data, _hiq);
+  }
   // Debug recording: the watched IQ as .cs16 (int16 I, Q = LA value x 16), whole banks, each antenna as it came
   // (hdz_replay REC.cs16 --b REC-b.cs16 lines B up itself).
   if (const size_t ns = record_begin(b, _hiq.size() / 2, _two || _best)) {
     std::fwrite(_hiq.data(), 4, ns, _rec);
-    if (_rec_b) std::fwrite(_hiq_b.data(), 4, ns, _rec_b);
+    if (_rec_b) std::fwrite(_hiq_b.data() + (_best ? 2 * kSkew : 0), 4, ns, _rec_b);
     record_wrote(ns);
   }
   if (detect_hdz()) return;
   gain_bank(b);
   if (_best) {  // one antenna from here on: the one in use, as the front end reads it now (select.h)
-    _sel.process(_hiq.data(), _hiq_b.data(), _hiq.size() / 2, _fe_locked, _fe_reading);
+    _sel.process_ahead(_hiq.data(), _hiq_b.data() + 2 * kSkew, _hiq.size() / 2, _fe_locked, _fe_reading);
     _ant_active = _sel.active();
   }
   std::vector<std::complex<float>> y;

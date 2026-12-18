@@ -8,10 +8,10 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** Tune / Stats / Settings, shown by a tap on the picture: fade in, stay 4 s (restarted by reveal), fade out;
+/** Tune / Spectrum / Stats / Settings, shown by a tap on the picture: fade in, stay 4 s (restarted by reveal), fade out;
  *  a second tap fades them out at once. */
-class Controls(ctx: Context, private val onTune: () -> Unit, private val onStats: () -> Unit,
-               private val onSettings: () -> Unit) : LinearLayout(ctx) {
+class Controls(ctx: Context, private val onTune: () -> Unit, private val onSpectrum: () -> Unit,
+               private val onStats: () -> Unit, private val onSettings: () -> Unit) : LinearLayout(ctx) {
     private val channel = TextView(ctx).apply {
         typeface = Fonts.mono(ctx, 600); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f); setTextColor(K.TEXT); maxLines = 1
     }
@@ -50,6 +50,7 @@ class Controls(ctx: Context, private val onTune: () -> Unit, private val onStats
                 addView(channel)
             }
         }
+        item(R.drawable.ic_pulse, 52f, "Spectrum", onSpectrum) { word("Spectrum") }
         statsIcon = item(R.drawable.ic_eye_off, 52f, "Stats, off", onStats) { word("Stats") }.getChildAt(0) as ImageView
         item(R.drawable.ic_gear, 52f, "Settings", onSettings) { word("Settings") }
     }

@@ -42,6 +42,19 @@ void mix(const int16_t *__restrict iq, const float *__restrict cr, const float *
   si += sa, sq += sb;
 }
 
+// Zero-offset fast path (channels centred on the adapter's 5 MHz step: R7, E1, F1, F2, F4):
+// oscillator is (1, 0), so no ramp() and no complex multiply needed.
+void mix_zero_offset(const int16_t *__restrict iq, float *__restrict xr, float *__restrict xi, int n, float di, float dq,
+                     int32_t &si, int32_t &sq) {
+  int32_t sa = 0, sb = 0;
+  for (int i = 0; i < n; i++) {
+    const int32_t ia = iq[2 * i], ib = iq[2 * i + 1];
+    sa += ia, sb += ib;
+    xr[i] = float(ia) - di, xi[i] = float(ib) - dq;
+  }
+  si += sa, sq += sb;
+}
+
 // (a0 + a1, a2 + a3, b0 + b1, b2 + b3): each vector's neighbours added. arm64 has an instruction for it, which Clang
 // does not make of the shuffles (three instructions there, and on a Cortex-A75 each one on four floats takes both
 // of its vector pipes for a cycle).
@@ -290,11 +303,14 @@ template <int UP>
 size_t Resampler::process_at(const int16_t *iq, size_t pairs, std::complex<float> *out) {
   size_t n_out = 0;
   float *const osc_r = &work_[OSC_R], *const osc_i = &work_[OSC_I], *const mix_r = &work_[RE], *const mix_i = &work_[IM];
+  const bool zero_offset = cycles_per_sample_ == 0.0;
   while (pairs) {
     // mix up to the next multiple of BLOCK (absolute), so any chunking of the input gives the same numbers
     const size_t at = n_ % BLOCK, m = std::min({pairs, size_t(BLOCK - at), size_t(TAPS - 1 + BLOCK - fill_)});
     if (at == 0) {  // a BLOCK begins: the oscillator for its inputs, from the exact phase (it does not drift)
-      ramp(osc_r, osc_i, BLOCK, 2 * M_PI * std::fmod(cycles_per_sample_ * double(n_), 1.0), 2 * M_PI * cycles_per_sample_);
+      if (!zero_offset) {
+        ramp(osc_r, osc_i, BLOCK, 2 * M_PI * std::fmod(cycles_per_sample_ * double(n_), 1.0), 2 * M_PI * cycles_per_sample_);
+      }
       if (n_) {  // and the mean of the one before into the offset: take_block_mean(), written out (called here, g++
                  // keeps `out` on the stack in the output loop below: an extra load an output, 1 % on the PC)
         const int k = std::min(++dc_blocks_, 64);
@@ -302,7 +318,11 @@ size_t Resampler::process_at(const int16_t *iq, size_t pairs, std::complex<float
         sum_i_ = sum_q_ = 0, dc_blocks_ = k;
       }
     }
-    mix(iq, osc_r + at, osc_i + at, mix_r + fill_, mix_i + fill_, int(m), float(mean_i_), float(mean_q_), sum_i_, sum_q_);
+    if (zero_offset) {
+      mix_zero_offset(iq, mix_r + fill_, mix_i + fill_, int(m), float(mean_i_), float(mean_q_), sum_i_, sum_q_);
+    } else {
+      mix(iq, osc_r + at, osc_i + at, mix_r + fill_, mix_i + fill_, int(m), float(mean_i_), float(mean_q_), sum_i_, sum_q_);
+    }
     fill_ += int(m), n_ += m, iq += 2 * m, pairs -= m;
     // every output whose newest input has arrived: TAPS inputs ending there, through its polyphase branch. b: its
     // newest input, ph: its branch (t_ = UP b + ph); the output after it is DOWN / UP inputs and DOWN % UP branches
@@ -312,6 +332,15 @@ size_t Resampler::process_at(const int16_t *iq, size_t pairs, std::complex<float
     long b = long(t_ / UP), ph = long(t_ % UP);
     while (b < fill) {
       const float *h = hs + ph * TAPS, *xr = mix_r + (b - (TAPS - 1)), *xi = mix_i + (b - (TAPS - 1));
+#if defined(__AVX2__)
+      static_assert(TAPS == 24);
+      const f8 h0 = load8(h), h1 = load8(h + 8), h2 = load8(h + 16);
+      const f8 re = h0 * load8(xr) + h1 * load8(xr + 8) + h2 * load8(xr + 16);
+      const f8 im = h0 * load8(xi) + h1 * load8(xi + 8) + h2 * load8(xi + 16);
+      const f4 r4 = f4{re[0], re[1], re[2], re[3]} + f4{re[4], re[5], re[6], re[7]};
+      const f4 i4 = f4{im[0], im[1], im[2], im[3]} + f4{im[4], im[5], im[6], im[7]};
+      const f4 s = pair_sums(r4, i4), y = pair_sums(s, s);
+#else
       // four taps at a time (vec.h: as a plain loop of 32, Clang leaves it scalar), into two sums each so the
       // additions do not wait on one another
       f4 re = {}, im = {}, re2 = {}, im2 = {};
@@ -322,6 +351,7 @@ size_t Resampler::process_at(const int16_t *iq, size_t pairs, std::complex<float
       }
       // sum4 of each, (v0 + v1) + (v2 + v3), the two side by side: y[0] the real part's, y[1] the imaginary's
       const f4 s = pair_sums(re + re2, im + im2), y = pair_sums(s, s);
+#endif
       __builtin_memcpy(static_cast<void *>(&out[n_out++]), &y, sizeof out[0]);
       b += DOWN / UP, ph += DOWN % UP;
       if (ph >= UP) ph -= UP, b++;

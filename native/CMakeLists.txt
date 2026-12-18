@@ -211,21 +211,36 @@ if(NOT ANDROID)
     # research: the 8812BU's RF registers after each 5 MHz step (docs/HDZERO-OFF-GRID-CHANNELS.md)
     add_executable(kp_rfprobe tools/kp_rfprobe.cpp)
     target_link_libraries(kp_rfprobe PRIVATE wsdrcore)
+    add_executable(kp_dcprobe tools/kp_dcprobe.cpp)
+    target_link_libraries(kp_dcprobe PRIVATE wsdrcore)
     add_executable(kp_live tools/kp_live.cpp)
     target_link_libraries(kp_live PRIVATE kepyur_radio Threads::Threads)
     target_compile_options(kp_live PRIVATE ${_KP_OPT} -Wall)
     if(KEPYUR_EXE_SUFFIX)
       set_target_properties(kp_live PROPERTIES OUTPUT_NAME "kp_live${KEPYUR_EXE_SUFFIX}")
     endif()
-    # Local HTTP + WebSocket multi-adapter host for the web UI (1-4 feeds in one browser window)
-    add_executable(kepyur-host tools/kepyur_host.cpp)
-    target_link_libraries(kepyur-host PRIVATE kepyur_radio Threads::Threads)
-    if(WIN32)
-      target_link_libraries(kepyur-host PRIVATE ws2_32 shell32)
+    # Local HTTP + WebSocket multi-adapter host for the web UI (1-4 feeds in one browser window).
+    # Embeds build/web/site/ into the executable so open58-host(.exe) works standalone with no extra folder.
+    set(_EMBED_SITE_CPP "${CMAKE_BINARY_DIR}/embedded_site.cpp")
+    set(_EMBED_SITE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../build/web/site")
+    execute_process(
+      COMMAND ${PY} "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_site.py" --site "${_EMBED_SITE_DIR}" --out "${_EMBED_SITE_CPP}"
+      RESULT_VARIABLE _EMBED_RC)
+    if(NOT _EMBED_RC EQUAL 0)
+      message(FATAL_ERROR "embed_site.py failed (${_EMBED_RC})")
     endif()
-    target_compile_options(kepyur-host PRIVATE ${_KP_OPT} -Wall -Wextra)
+    add_custom_target(embed_site_refresh
+      COMMAND ${PY} "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_site.py" --site "${_EMBED_SITE_DIR}" --out "${_EMBED_SITE_CPP}"
+      COMMENT "Refreshing embedded web UI assets")
+    add_executable(open58-host tools/kepyur_host.cpp "${_EMBED_SITE_CPP}")
+    add_dependencies(open58-host embed_site_refresh)
+    target_link_libraries(open58-host PRIVATE kepyur_radio Threads::Threads)
+    if(WIN32)
+      target_link_libraries(open58-host PRIVATE ws2_32 shell32)
+    endif()
+    target_compile_options(open58-host PRIVATE ${_KP_OPT} -Wall -Wextra)
     if(KEPYUR_EXE_SUFFIX)
-      set_target_properties(kepyur-host PROPERTIES OUTPUT_NAME "kepyur-host${KEPYUR_EXE_SUFFIX}")
+      set_target_properties(open58-host PROPERTIES OUTPUT_NAME "open58-host${KEPYUR_EXE_SUFFIX}")
     endif()
     # kp_live with a simulated receiver that plays a recording back as a tunable adapter (KP_SIM_FILE):
     # the scan -> pick -> watch flow end to end without hardware. sim_receiver.o supplies every

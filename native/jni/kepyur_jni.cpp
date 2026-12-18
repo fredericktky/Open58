@@ -278,6 +278,30 @@ JNIEXPORT void JNICALL Java_com_kepyur_app_Native_streamTest(JNIEnv *, jclass, j
   if (g_radio && g_radio->is_open()) g_radio->stream_test(rate_sel, seconds);
 }
 
+JNIEXPORT void JNICALL Java_com_kepyur_app_Native_spectrum(JNIEnv *, jclass, jdouble start_hz, jdouble end_hz) {
+  std::lock_guard<std::mutex> l(g_api);
+  if (g_radio && g_radio->is_open()) g_radio->spectrum(start_hz, end_hz);
+}
+
+JNIEXPORT void JNICALL Java_com_kepyur_app_Native_idle(JNIEnv *, jclass) {
+  std::lock_guard<std::mutex> l(g_api);
+  if (g_radio && g_radio->is_open()) g_radio->idle();
+}
+
+// meta: [start_mhz, end_mhz, floor_db, peak_db, bin_count]. Returns sequence number (0 if none yet).
+JNIEXPORT jint JNICALL Java_com_kepyur_app_Native_spectrumData(JNIEnv *env, jclass, jdoubleArray meta, jfloatArray bins) {
+  if (!g_radio || env->GetArrayLength(meta) < 5) return 0;
+  SpectrumFrame sf;
+  const uint32_t seq = g_radio->spectrum_data(sf);
+  if (seq == 0 || sf.bins_db.empty()) return 0;
+  const jsize max_bins = env->GetArrayLength(bins);
+  const jsize count = std::min(max_bins, static_cast<jsize>(sf.bins_db.size()));
+  const jdouble m[5] = {sf.start_hz / 1e6, sf.end_hz / 1e6, sf.floor_db, sf.peak_db, static_cast<double>(count)};
+  env->SetDoubleArrayRegion(meta, 0, 5, m);
+  if (count > 0) env->SetFloatArrayRegion(bins, 0, count, sf.bins_db.data());
+  return jint(seq & 0x7fffffff);
+}
+
 JNIEXPORT void JNICALL Java_com_kepyur_app_Native_setWatchRate(JNIEnv *, jclass, jint rate_sel) {
   if (g_radio) g_radio->set_watch_rate(rate_sel);
 }

@@ -337,6 +337,21 @@ void Radio::stream_test(int rate_sel, double seconds) {
   _test_end_ms = static_cast<int64_t>(seconds * 1000);
 }
 
+void Radio::spectrum(double start_hz, double end_hz) {
+  std::lock_guard<std::mutex> l(_m);
+  if (end_hz < start_hz) std::swap(start_hz, end_hz);
+  _spec_req_start = std::clamp(start_hz, 5100e6, 6100e6);
+  _spec_req_end = std::clamp(end_hz, 5100e6, 6100e6);
+  _mode = Mode::Spectrum;
+  _mode_epoch++;
+}
+
+uint32_t Radio::spectrum_data(SpectrumFrame &out) const {
+  std::lock_guard<std::mutex> l(_m);
+  out = _spec_out;
+  return _spec_out.seq;
+}
+
 void Radio::idle() {
   std::lock_guard<std::mutex> l(_m);
   _mode = Mode::Idle;
@@ -537,6 +552,8 @@ void Radio::dsp_loop() {
         _test_fs = wsdr::Receiver::rate_of(rate);
         KP_LOGI("radio: stream test at %.1f MS/s", _test_fs / 1e6);
         tune(5769e6, rate, Kind::Analog);
+      } else if (mode == Mode::Spectrum) {
+        begin_spectrum();
       }
     }
     switch (mode) {
@@ -549,6 +566,7 @@ void Radio::dsp_loop() {
       break;
     case Mode::Scan: handle_scan(b); break;
     case Mode::Test: handle_test(b); break;
+    case Mode::Spectrum: handle_spectrum(b); break;
     case Mode::Idle: break;
     }
     {
@@ -728,13 +746,165 @@ void Radio::handle_test(Bank &b) {
   }
 }
 
+void Radio::begin_spectrum() {
+  double s_hz, e_hz;
+  bool ss;
+  {
+    std::lock_guard<std::mutex> l(_m);
+    s_hz = _spec_req_start;
+    e_hz = _spec_req_end;
+    ss = _superspeed;
+  }
+  _spec_rate = ss ? 1 : 2;  // 40 MS/s on USB 3, 20 MS/s on USB 2
+  _spec_fs = wsdr::Receiver::rate_of(_spec_rate);
+  _spec_single = (e_hz - s_hz) <= _spec_fs + 1e3;
+  _spec_plan.clear();
+  if (_spec_single) {
+    const double mid = 0.5 * (s_hz + e_hz);
+    _spec_start_hz = mid - 0.5 * _spec_fs;
+    _spec_end_hz = mid + 0.5 * _spec_fs;
+    _spec_step_hz = _spec_fs;
+    _spec_plan.push_back(mid);
+    _spec_bins.assign(512, -100.f);
+    _spec_valid.assign(512, 0);
+  } else {
+    _spec_start_hz = s_hz;
+    _spec_end_hz = e_hz;
+    _spec_step_hz = 0.5 * _spec_fs;  // 20 MHz steps at 40 MS/s, 10 MHz at 20 MS/s
+    for (double c = _spec_start_hz + 0.5 * _spec_step_hz; c < _spec_end_hz + 0.49 * _spec_step_hz; c += _spec_step_hz)
+      _spec_plan.push_back(c);
+    const size_t nbins = static_cast<size_t>(std::max(64.0, std::round((_spec_end_hz - _spec_start_hz) / 0.5e6)));
+    _spec_bins.assign(nbins, -100.f);
+    _spec_valid.assign(nbins, 0);
+  }
+  if (!_spec_psd || _spec_psd->size() != 512) _spec_psd = std::make_unique<Psd>(512);
+  _spec_psd->reset();
+  _spec_step = 0;
+  _spec_settle = -1;
+  _spec_have = 0;
+  _spec_need = static_cast<size_t>(0.004 * _spec_fs);  // 4 ms of IQ (~620 overlapping 512-pt FFTs at 40 MS/s)
+  _spec_last_pub_ms = 0;
+  KP_LOGI("radio: spectrum %.1f..%.1f MHz (%zu steps at %.0f MS/s, %zu bins)", _spec_start_hz / 1e6,
+          _spec_end_hz / 1e6, _spec_plan.size(), _spec_fs / 1e6, _spec_bins.size());
+  if (!_spec_plan.empty()) tune(_spec_plan[0], _spec_rate, Kind::Analog);
+}
+
+void Radio::handle_spectrum(Bank &b) {
+  if (_spec_plan.empty() || b.hole) return;
+  const double req = _spec_plan[_spec_step];
+  if (std::fabs(b.centre_hz + b.shift_hz - req) > 1e3 || std::fabs(b.fs - _spec_fs) > 1e3) return;
+  if (_spec_settle < 0) {
+    _spec_settle = kSettleBanks;
+    _spec_psd->reset();
+    _spec_have = 0;
+  }
+  if (_spec_settle > 0) {
+    _spec_settle--;
+    return;
+  }
+  // In single-span live mode, throttle updates to ~20 Hz so DSP CPU stays low
+  if (_spec_single && _spec_have == 0 && _spec_last_pub_ms > 0 && now_ms() - _spec_last_pub_ms < 50) return;
+
+  unpack(b, _spec_iq);
+  const size_t take = std::min(_spec_iq.size(), _spec_need - _spec_have);
+  if (take > 0) {
+    _spec_psd->add(_spec_iq.data(), take);
+    _spec_have += take;
+  }
+  if (_spec_have < _spec_need) return;
+
+  std::vector<float> db = _spec_psd->db();
+  const int nfft = static_cast<int>(db.size());
+  const double bin_hz = _spec_fs / nfft;
+
+  // Interpolate linearly across the adapter's +-0.85 MHz DC filter notch so there is no artificial dip at centre_hz
+  const int mid = nfft / 2;
+  const int notch = std::max(1, static_cast<int>(std::ceil(0.85e6 / bin_hz)));
+  const int lo = std::max(0, mid - notch);
+  const int hi = std::min(nfft - 1, mid + notch);
+  if (hi > lo) {
+    const float v0 = db[lo], v1 = db[hi];
+    for (int i = lo + 1; i < hi; i++)
+      db[i] = v0 + (v1 - v0) * static_cast<float>(i - lo) / static_cast<float>(hi - lo);
+  }
+
+  if (_spec_single) {
+    _spec_start_hz = b.centre_hz - 0.5 * _spec_fs;
+    _spec_end_hz = b.centre_hz + 0.5 * _spec_fs;
+    _spec_bins = std::move(db);
+    std::fill(_spec_valid.begin(), _spec_valid.end(), 1);
+    _spec_psd->reset();
+    _spec_have = 0;
+    _spec_last_pub_ms = now_ms();
+  } else {
+    // Map FFT bins within the clean inner +-step/2 around b.centre_hz onto the fixed output frequency grid
+    const double f0 = b.centre_hz - 0.5 * _spec_fs;
+    const double keep_lo = req - 0.5 * _spec_step_hz;
+    const double keep_hi = req + 0.5 * _spec_step_hz;
+    const size_t nbins = _spec_bins.size();
+    const double out_step = (_spec_end_hz - _spec_start_hz) / static_cast<double>(nbins);
+
+    // Accumulate FFT bins into their corresponding output bin
+    const int k_lo = std::max(0, static_cast<int>(std::floor((keep_lo - f0) / bin_hz)));
+    const int k_hi = std::min(nfft - 1, static_cast<int>(std::ceil((keep_hi - f0) / bin_hz)));
+    int cur_out = -1;
+    double sum = 0;
+    int cnt = 0;
+    const auto flush_bin = [&] {
+      if (cur_out >= 0 && cur_out < static_cast<int>(nbins) && cnt > 0) {
+        _spec_bins[cur_out] = static_cast<float>(sum / cnt);
+        _spec_valid[cur_out] = 1;
+      }
+      sum = 0;
+      cnt = 0;
+    };
+    for (int k = k_lo; k <= k_hi; k++) {
+      const double f = f0 + (k + 0.5) * bin_hz;
+      if (f < keep_lo || f >= keep_hi || f < _spec_start_hz || f >= _spec_end_hz) continue;
+      const int idx = static_cast<int>((f - _spec_start_hz) / out_step);
+      if (idx != cur_out) {
+        flush_bin();
+        cur_out = idx;
+      }
+      sum += db[k];
+      cnt++;
+    }
+    flush_bin();
+
+    // Advance to the next sweep step immediately
+    _spec_step = (_spec_step + 1) % _spec_plan.size();
+    tune(_spec_plan[_spec_step], _spec_rate, Kind::Analog);
+    _spec_settle = -1;
+  }
+
+  // Compute noise floor (10th percentile) and peak over valid bins; fill unvisited bins with floor_db on first sweep
+  std::vector<float> valid;
+  valid.reserve(_spec_bins.size());
+  for (size_t i = 0; i < _spec_bins.size(); i++)
+    if (_spec_valid[i]) valid.push_back(_spec_bins[i]);
+  if (valid.empty()) return;
+  std::sort(valid.begin(), valid.end());
+  const float floor_db = valid[valid.size() / 10];
+  const float peak_db = valid.back();
+
+  std::lock_guard<std::mutex> l(_m);
+  _spec_out.seq++;
+  _spec_out.start_hz = _spec_start_hz;
+  _spec_out.end_hz = _spec_end_hz;
+  _spec_out.floor_db = floor_db;
+  _spec_out.peak_db = peak_db;
+  _spec_out.bins_db.resize(_spec_bins.size());
+  for (size_t i = 0; i < _spec_bins.size(); i++)
+    _spec_out.bins_db[i] = _spec_valid[i] ? _spec_bins[i] : floor_db;
+}
+
 std::string Radio::status_json() {
   std::ostringstream o;
   wsdr::RxStatus rs;
   if (_rx) rs = _rx->status();
   const int64_t t = now_ms();
   std::lock_guard<std::mutex> l(_m);
-  static const char *modes[] = {"idle", "scan", "watch", "test"};
+  static const char *modes[] = {"idle", "scan", "watch", "test", "spectrum"};
   [[maybe_unused]] const bool hd = KP_HDZ && _watch_kind == Kind::Hdz;
   // the fallback is analog's alone
   const char *usb = _fallback && _watch_kind == Kind::Analog ? "fallback" : _faults.unstable(t) ? "unstable" : "ok";

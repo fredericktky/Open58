@@ -1,6 +1,8 @@
 <script>
   import { onMount, onDestroy } from 'svelte';
   import FeedTile from './FeedTile.svelte';
+  import ObsModal from './ObsModal.svelte';
+  import SpectrumModal from './SpectrumModal.svelte';
   import { createHostFeed } from './lib/hostFeed.svelte.js';
   import { bandGrid, hdzeroUses, channelLabel } from './lib/channels.js';
   import { ANALOG, HDZERO } from './lib/kinds.js';
@@ -19,8 +21,20 @@
   let tuneKind = $state(ANALOG);
   let customMhz = $state('');
   let pilotsOpen = $state(false);
+  let obsOpen = $state(false);
+  let obsInitialSlot = $state(null);
+  let spectrumOpen = $state(false);
+  let spectrumInitialSlot = $state(null);
+  let obsOnly = $state(false);
   let busyRefresh = $state(false);
   let hostArch = $state('');
+
+  const totalObsViewers = $derived(feeds.reduce((sum, f) => sum + (f.viewers ?? 0), 0));
+
+  $effect(() => {
+    const paused = obsOnly;
+    for (const f of feeds) f.setPreviewPaused(paused);
+  });
 
   const tuneFeed = $derived(tuningSlot >= 0 ? feeds.find((f) => f.slot === tuningSlot) ?? null : null);
   const bands = $derived(bandGrid(channels));
@@ -126,13 +140,29 @@
     else document.documentElement.requestFullscreen();
   }
 
+  function openObs(slot = null) {
+    obsInitialSlot = slot;
+    obsOpen = true;
+  }
+
+  function openSpectrum(slot = null) {
+    if (!feeds.some((f) => f.state === 'running')) return;
+    spectrumInitialSlot = slot;
+    spectrumOpen = true;
+  }
+
   function onKeydown(e) {
     if (e.target?.closest?.('input, textarea')) return;
     const k = e.key.toLowerCase();
     if (k === 'escape') {
-      if (tuningSlot >= 0) tuningSlot = -1;
+      if (spectrumOpen) spectrumOpen = false;
+      else if (obsOpen) obsOpen = false;
+      else if (tuningSlot >= 0) tuningSlot = -1;
       else if (pilotsOpen) pilotsOpen = false;
       else if (soloSlot >= 0) soloSlot = -1;
+    } else if (k === 'a') {
+      if (spectrumOpen) spectrumOpen = false;
+      else openSpectrum(soloSlot >= 0 ? soloSlot : null);
     } else if (k === 'f') {
       toggleFullscreen();
     } else if (k === 's') {
@@ -190,11 +220,20 @@
         <button class="tbtn" onclick={scanOnce} disabled={!feeds.some((f) => f.state === 'running')}>
           Scan once
         </button>
+        <button class="tbtn" class:active={spectrumOpen} onclick={() => openSpectrum(soloSlot >= 0 ? soloSlot : null)} disabled={!feeds.some((f) => f.state === 'running')} title="5.8 GHz RF Spectrum Analyzer (A)">
+          Spectrum
+        </button>
         <button class="tbtn" class:active={pilotsOpen} onclick={() => (pilotsOpen = !pilotsOpen)}>
           Pilots ({allPilots.length})
         </button>
         <button class="tbtn" class:active={showStats} onclick={() => (showStats = !showStats)} title="Toggle stats (S)">
           Stats
+        </button>
+        <button class="tbtn" class:active={obsOpen || totalObsViewers > 0} onclick={() => openObs(soloSlot >= 0 ? soloSlot : null)} title="Stream to OBS Browser Source">
+          OBS{totalObsViewers > 0 ? ` (${totalObsViewers})` : ''}
+        </button>
+        <button class="tbtn" class:obs-only={obsOnly} onclick={() => (obsOnly = !obsOnly)} title="Pause video rendering in this tab to save CPU/GPU while OBS receives frames">
+          {obsOnly ? 'OBS only: ON' : 'OBS only'}
         </button>
         <button class="tbtn" onclick={() => refreshAdapters(true)} disabled={busyRefresh}>
           {busyRefresh ? 'Refreshing…' : 'Refresh'}
@@ -227,7 +266,9 @@
           {channels}
           solo={soloSlot === feed.slot}
           {showStats}
+          {obsOnly}
           ontune={() => openTune(feed.slot)}
+          onresume={() => (obsOnly = false)}
           onsolo={() => (soloSlot = soloSlot === feed.slot ? -1 : feed.slot)}
           onremove={() => removeFeed(feed.slot)}
         />
@@ -361,12 +402,24 @@
             <input type="checkbox" checked={tuneFeed.hide} onchange={(e) => tuneFeed.setHide(e.currentTarget.checked)} />
             <span>HDZero: hide broken blocks</span>
           </label>
+          <label class="opt check" title="Send video strips as they decode (~15 ms lower latency; fast motion may show a horizontal seam)">
+            <input type="checkbox" checked={tuneFeed.lowLatency} onchange={(e) => tuneFeed.setLowLatency(e.currentTarget.checked)} />
+            <span>Low latency (strips)</span>
+          </label>
           <button class="tbtn" onclick={() => { tuneFeed.streamTest(1, 15); tuningSlot = -1; }}>
             40 MS/s test (15s)
           </button>
         </div>
       </div>
     </div>
+  {/if}
+
+  {#if obsOpen}
+    <ObsModal {feeds} initialSlot={obsInitialSlot} onclose={() => (obsOpen = false)} />
+  {/if}
+
+  {#if spectrumOpen}
+    <SpectrumModal {feeds} {channels} initialSlot={spectrumInitialSlot} onclose={() => (spectrumOpen = false)} />
   {/if}
 </div>
 
@@ -400,6 +453,7 @@
   }
   .tbtn:hover:not(:disabled) { border-color: var(--text2); }
   .tbtn.active { background: var(--selected); border-color: var(--accent); color: var(--accent); }
+  .tbtn.obs-only { background: rgb(62 214 134 / 16%); border-color: rgb(62 214 134 / 50%); color: #5ce89e; }
   .tbtn:disabled { opacity: 0.45; cursor: not-allowed; }
 
   .reveal-bar {

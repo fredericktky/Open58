@@ -18,4 +18,16 @@ inline f4 load4(const float *p) {
 inline float sum4(f4 v) { return (v[0] + v[1]) + (v[2] + v[3]); }
 inline void store4(float *p, f4 v) { __builtin_memcpy(p, &v, sizeof v); }
 
+#if defined(__AVX2__)
+typedef float f8 __attribute__((vector_size(32)));
+typedef int32_t i8 __attribute__((vector_size(32)));
+
+inline f8 load8(const float *p) {
+  f8 v;
+  __builtin_memcpy(&v, p, sizeof v);
+  return v;
+}
+inline void store8(float *p, f8 v) { __builtin_memcpy(p, &v, sizeof v); }
+#endif
+
 }  // namespace hdz

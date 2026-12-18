@@ -55,7 +55,8 @@ fun pilotLabel(p: Pilot, channels: List<Channel>) =
 /** Right-docked list of what the scan found; scan progress and Stop while scanning. While nothing is watched it is the
  *  start screen: held open, Last used on top, and a "Scan" prompt until the first scan. */
 class ChannelPanel(ctx: Context, private val onPick: (Pilot) -> Unit, onRescan: (Int) -> Unit, onStop: () -> Unit,
-                   private val onTuneManually: () -> Unit, onClose: () -> Unit, private val onLast: (Tuned) -> Unit,
+                   private val onTuneManually: () -> Unit, private val onSpectrum: () -> Unit,
+                   onClose: () -> Unit, private val onLast: (Tuned) -> Unit,
                    onSettings: () -> Unit) : LinearLayout(ctx) {
     private class Progress(ctx: Context) : View(ctx) {
         var f = 0f
@@ -178,9 +179,11 @@ class ChannelPanel(ctx: Context, private val onPick: (Pilot) -> Unit, onRescan: 
         }, LayoutParams(-1, 0, 1f))
 
         addView(line(), LayoutParams(-1, dp(1f)))
-        addView(FrameLayout(ctx).apply {
+        addView(LinearLayout(ctx).apply {
             setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
-            addView(small(secondaryButton(ctx, "Tune manually", R.drawable.ic_grid) { onTuneManually() }), FrameLayout.LayoutParams(-1, dp(48f)))
+            addView(small(secondaryButton(ctx, "Tune", R.drawable.ic_grid) { onTuneManually() }), LayoutParams(0, dp(48f), 1f))
+            addView(small(secondaryButton(ctx, "Spectrum", R.drawable.ic_pulse) { onSpectrum() }),
+                LayoutParams(0, dp(48f), 1f).apply { marginStart = dp(8f) })
         })
     }
 

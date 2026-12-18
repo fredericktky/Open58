@@ -3,11 +3,14 @@
 //   GET /api/info                  host capabilities
 //   GET /api/adapters              connected supported RTL8812BU adapters (JSON array)
 //   GET /api/channels              standard 5.8 GHz FPV channels (JSON array)
+//   GET /api/sessions              active adapter sessions (JSON array, for OBS / read-only viewers)
 //   WS  /ws/adapter?bus=N&port=P   one kp::Radio per connection (same text commands as web/kepyur_web.cpp;
 //                                  binary frames = 16-byte header + opaque RGBA pixels, paced by "ack")
+//   WS  /ws/view?bus=N&port=P      read-only viewer mirroring an active adapter session (also accepts slot=N or id=N:P)
 //
 // Usage:
 //   kepyur-host [--port 8080] [--site build/web/site] [--open]
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -33,10 +36,24 @@
 #include "ws_server.h"
 
 #ifdef _WIN32
+#include <mstcpip.h>
 #include <shellapi.h>
+#ifndef SIO_LOOPBACK_FAST_PATH
+#define SIO_LOOPBACK_FAST_PATH _WSAIOW(IOC_VENDOR, 16)
+#endif
 #endif
 
 namespace fs = std::filesystem;
+
+namespace kp {
+struct EmbeddedAsset {
+  const char *path;
+  const uint8_t *data;
+  size_t size;
+};
+const EmbeddedAsset *find_embedded_asset(const std::string &path);
+size_t embedded_asset_count();
+}  // namespace kp
 
 namespace {
 
@@ -103,7 +120,7 @@ fs::path default_site_dir(const char *argv0) {
   return fs::current_path() / "build" / "web" / "site";
 }
 
-bool serve_static_file(kp::ws::Socket s, const fs::path &site_root, const std::string &req_path) {
+bool serve_static_file(kp::ws::Socket s, const fs::path &site_root, const std::string &req_path, bool prefer_disk) {
   std::string rel = req_path;
   if (rel.empty() || rel[0] != '/') rel = "/" + rel;
   if (rel.back() == '/') rel += "index.html";
@@ -112,27 +129,38 @@ bool serve_static_file(kp::ws::Socket s, const fs::path &site_root, const std::s
     kp::ws::send_http_text(s, 403, "Forbidden", "text/plain", "forbidden");
     return true;
   }
-  std::error_code ec;
-  fs::path full = fs::weakly_canonical(site_root / rel.substr(1), ec);
-  if (ec || !fs::is_regular_file(full, ec)) {
-    kp::ws::send_http_text(s, 404, "Not Found", "text/plain", "not found");
+
+  auto try_embedded = [&]() -> bool {
+    if (const auto *a = kp::find_embedded_asset(rel)) {
+      kp::ws::send_http(s, 200, "OK", mime_type(fs::path(rel)), reinterpret_cast<const char *>(a->data), a->size);
+      return true;
+    }
+    return false;
+  };
+
+  auto try_disk = [&]() -> bool {
+    if (site_root.empty()) return false;
+    std::error_code ec;
+    fs::path full = fs::weakly_canonical(site_root / rel.substr(1), ec);
+    if (ec || !fs::is_regular_file(full, ec)) return false;
+    const std::string root_s = site_root.string();
+    const std::string full_s = full.string();
+    const bool inside = full_s.size() > root_s.size() && full_s.compare(0, root_s.size(), root_s) == 0 &&
+                        (full_s[root_s.size()] == '/' || full_s[root_s.size()] == '\\');
+    if (!inside) return false;
+    std::ifstream in(full, std::ios::binary);
+    if (!in) return false;
+    std::vector<char> data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    kp::ws::send_http(s, 200, "OK", mime_type(full), data.data(), data.size());
     return true;
+  };
+
+  if (prefer_disk) {
+    if (try_disk() || try_embedded()) return true;
+  } else {
+    if (try_embedded() || try_disk()) return true;
   }
-  const std::string root_s = site_root.string();
-  const std::string full_s = full.string();
-  const bool inside = full_s.size() > root_s.size() && full_s.compare(0, root_s.size(), root_s) == 0 &&
-                      (full_s[root_s.size()] == '/' || full_s[root_s.size()] == '\\');
-  if (!inside) {
-    kp::ws::send_http_text(s, 403, "Forbidden", "text/plain", "forbidden");
-    return true;
-  }
-  std::ifstream in(full, std::ios::binary);
-  if (!in) {
-    kp::ws::send_http_text(s, 404, "Not Found", "text/plain", "not found");
-    return true;
-  }
-  std::vector<char> data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  kp::ws::send_http(s, 200, "OK", mime_type(full), data.data(), data.size());
+  kp::ws::send_http_text(s, 404, "Not Found", "text/plain", "not found");
   return true;
 }
 
@@ -142,30 +170,250 @@ constexpr const char *kBuildArch = "AVX2+FMA";
 constexpr const char *kBuildArch = "SSE2";
 #endif
 
-// Binary frame wire format: 16-byte little-endian header + width*height*4 RGBX pixels (rendered opaque on canvas).
-//   [0..3]  magic 0x5246504B ('K','P','F','R')
-//   [4..5]  uint16 width
-//   [6..7]  uint16 height
-//   [8..15] int64  timestamp_ms
-// Each packet reserves kWsHeadroom bytes ahead of the KPFR header so send_binary_with_headroom() transmits
+// Binary frame wire formats:
+//   KPFR (whole frame): 16-byte little-endian header + width*height*4 RGBX pixels
+//     [0..3]  magic 0x5246504B ('K','P','F','R')
+//     [4..5]  uint16 width
+//     [6..7]  uint16 height
+//     [8..15] int64  timestamp_ms
+//   KPST (low-latency strip): 20-byte little-endian header + width*(y1-y0)*4 RGBX pixels
+//     [0..3]  magic 0x5453504B ('K','P','S','T')
+//     [4..5]  uint16 width
+//     [6..7]  uint16 height
+//     [8..9]  uint16 y0 (inclusive)
+//     [10..11] uint16 y1 (exclusive)
+//     [12..19] int64  timestamp_ms
+// Each packet reserves kWsHeadroom bytes ahead of the header so send_preframed_binary() transmits
 // the WebSocket header + payload in one send() call with no extra copy.
 constexpr size_t kWsHeadroom = kp::ws::Connection::kFrameHeadroom;
 constexpr size_t kKpfrHeader = 16;
+constexpr size_t kKpstHeader = 20;
 
 struct FramePacket {
   std::vector<uint8_t> bytes;
-  size_t payload_len = 0;
+  size_t frame_offset = 0;
+  size_t frame_len = 0;
   int width = 0, height = 0;
 };
 
+// Per-viewer latest-value mailbox. AdapterWsSession only drops pointers/strings under `m` and notifies `cv`,
+// so a slow or stalled OBS Browser Source can never block the radio decoder or the main Open58 window.
+struct ViewerSink {
+  std::mutex m;
+  std::condition_variable cv;
+  std::shared_ptr<const FramePacket> pending_frame;
+  std::string pending_status;
+  std::string pending_osd;
+  bool has_status = false;
+  bool has_osd = false;
+  bool ack_ready = true;
+  bool detached = false;
+  bool stop = false;
+};
+
+// Shared broadcast hub owned by an active AdapterWsSession and referenced by read-only ViewerWsSessions.
+struct SessionHub {
+  int slot = -1;
+  int bus = -1;
+  std::string port;
+
+  std::mutex m;
+  bool closed = false;
+  std::vector<std::shared_ptr<ViewerSink>> viewers;
+  std::atomic<int> viewer_count{0};
+  std::shared_ptr<const FramePacket> last_frame;
+  std::string last_status;
+  std::string last_osd;
+
+  void attach(const std::shared_ptr<ViewerSink> &v) {
+    std::shared_ptr<const FramePacket> snap_frame;
+    std::string snap_status, snap_osd;
+    {
+      std::lock_guard<std::mutex> l(m);
+      if (closed) {
+        std::lock_guard<std::mutex> vl(v->m);
+        v->detached = true;
+        v->cv.notify_all();
+        return;
+      }
+      viewers.push_back(v);
+      viewer_count.store(static_cast<int>(viewers.size()), std::memory_order_relaxed);
+      snap_frame = last_frame;
+      snap_status = last_status;
+      snap_osd = last_osd;
+    }
+    if (snap_frame || !snap_status.empty() || !snap_osd.empty()) {
+      std::lock_guard<std::mutex> vl(v->m);
+      if (snap_frame) v->pending_frame = std::move(snap_frame);
+      if (!snap_status.empty()) { v->pending_status = std::move(snap_status); v->has_status = true; }
+      if (!snap_osd.empty()) { v->pending_osd = std::move(snap_osd); v->has_osd = true; }
+      v->cv.notify_one();
+    }
+  }
+
+  void detach(const std::shared_ptr<ViewerSink> &v) {
+    std::lock_guard<std::mutex> l(m);
+    viewers.erase(std::remove(viewers.begin(), viewers.end(), v), viewers.end());
+    viewer_count.store(static_cast<int>(viewers.size()), std::memory_order_relaxed);
+  }
+
+  void publish_frame(const std::shared_ptr<const FramePacket> &pkt) {
+    std::vector<std::shared_ptr<ViewerSink>> targets;
+    {
+      std::lock_guard<std::mutex> l(m);
+      last_frame = pkt;
+      if (viewers.empty()) return;
+      targets = viewers;
+    }
+    for (auto &v : targets) {
+      std::lock_guard<std::mutex> vl(v->m);
+      v->pending_frame = pkt;
+      v->cv.notify_one();
+    }
+  }
+
+  void publish_status(const std::string &json) {
+    std::vector<std::shared_ptr<ViewerSink>> targets;
+    {
+      std::lock_guard<std::mutex> l(m);
+      last_status = json;
+      if (viewers.empty()) return;
+      targets = viewers;
+    }
+    for (auto &v : targets) {
+      std::lock_guard<std::mutex> vl(v->m);
+      v->pending_status = json;
+      v->has_status = true;
+      v->cv.notify_one();
+    }
+  }
+
+  void publish_osd(const std::string &json) {
+    std::vector<std::shared_ptr<ViewerSink>> targets;
+    {
+      std::lock_guard<std::mutex> l(m);
+      last_osd = json;
+      if (viewers.empty()) return;
+      targets = viewers;
+    }
+    for (auto &v : targets) {
+      std::lock_guard<std::mutex> vl(v->m);
+      v->pending_osd = json;
+      v->has_osd = true;
+      v->cv.notify_one();
+    }
+  }
+
+  void close_all() {
+    std::vector<std::shared_ptr<ViewerSink>> targets;
+    {
+      std::lock_guard<std::mutex> l(m);
+      closed = true;
+      targets.swap(viewers);
+      viewer_count.store(0, std::memory_order_relaxed);
+    }
+    for (auto &v : targets) {
+      std::lock_guard<std::mutex> vl(v->m);
+      v->detached = true;
+      v->cv.notify_all();
+    }
+  }
+};
+
+class SessionRegistry {
+public:
+  void add(const std::shared_ptr<SessionHub> &h) {
+    {
+      std::lock_guard<std::mutex> l(_m);
+      _hubs.push_back(h);
+    }
+    _cv.notify_all();
+  }
+
+  void update(const std::shared_ptr<SessionHub> &h, int bus, const std::string &port) {
+    {
+      std::lock_guard<std::mutex> l(_m);
+      h->bus = bus;
+      h->port = port;
+    }
+    _cv.notify_all();
+  }
+
+  void remove(const std::shared_ptr<SessionHub> &h) {
+    {
+      std::lock_guard<std::mutex> l(_m);
+      _hubs.erase(std::remove(_hubs.begin(), _hubs.end(), h), _hubs.end());
+    }
+    h->close_all();
+    _cv.notify_all();
+  }
+
+  std::shared_ptr<SessionHub> find(int slot, int bus, const std::string &port) {
+    std::lock_guard<std::mutex> l(_m);
+    if (slot >= 0) {
+      for (const auto &h : _hubs) {
+        if (h->slot == slot) return h;
+      }
+      return nullptr;
+    }
+    if (bus >= 0 || !port.empty()) {
+      for (const auto &h : _hubs) {
+        const bool bus_ok = bus < 0 || h->bus == bus;
+        const bool port_ok = port.empty() || h->port == port;
+        if (bus_ok && port_ok) return h;
+      }
+      // Fallback: if bus changed across USB 3 re-enumeration, match by physical port path alone.
+      if (!port.empty()) {
+        for (const auto &h : _hubs) {
+          if (h->port == port) return h;
+        }
+      }
+      return nullptr;
+    }
+    return _hubs.empty() ? nullptr : _hubs.front();
+  }
+
+  void wait_change(int timeout_ms) {
+    std::unique_lock<std::mutex> l(_m);
+    _cv.wait_for(l, std::chrono::milliseconds(timeout_ms));
+  }
+
+  void notify_all() { _cv.notify_all(); }
+
+  std::string to_json() {
+    std::lock_guard<std::mutex> l(_m);
+    std::string o = "[";
+    bool first = true;
+    for (const auto &h : _hubs) {
+      if (!first) o += ",";
+      first = false;
+      o += "{\"slot\":" + std::to_string(h->slot) + ",\"bus\":" + std::to_string(h->bus) +
+           ",\"port\":" + jstr(h->port) + ",\"viewers\":" + std::to_string(h->viewer_count.load()) + "}";
+    }
+    return o + "]";
+  }
+
+private:
+  std::mutex _m;
+  std::condition_variable _cv;
+  std::vector<std::shared_ptr<SessionHub>> _hubs;
+};
+
+SessionRegistry g_registry;
+
 class AdapterWsSession {
 public:
-  AdapterWsSession(kp::ws::Socket s, int bus, std::string port)
-      : _conn(s), _bus(bus), _port(std::move(port)) {}
+  AdapterWsSession(kp::ws::Socket s, int bus, std::string port, int slot = -1)
+      : _conn(s), _bus(bus), _port(std::move(port)), _slot(slot), _hub(std::make_shared<SessionHub>()) {
+    _hub->slot = _slot;
+    _hub->bus = _bus;
+    _hub->port = _port;
+  }
 
   void run(const kp::ws::HttpRequest &req) {
     if (!_conn.upgrade(req)) return;
 
+    g_registry.add(_hub);
     _radio = std::make_unique<kp::Radio>([this](const kp::Frame &f) { on_frame(f); });
 
     std::thread cmd_th([this] { cmd_loop(); });
@@ -196,6 +444,7 @@ public:
     }
 
     _stop = true;
+    g_registry.remove(_hub);
     _ccv.notify_all();
     _fcv.notify_all();
     _conn.close();
@@ -213,8 +462,9 @@ private:
     _conn.send_text(j);
   }
 
-  // Called on Radio's decoder thread: copy directly into _staging (no lock held, no alpha fixup pass), then
-  // O(1) buffer swap into _pending so neither the decoder nor the WebSocket sender copies the frame twice.
+  // Called on Radio's decoder thread: write strips into an exclusively-owned staging buffer, pre-frame the
+  // WebSocket binary header once when the frame finishes, then publish as an immutable shared_ptr to both
+  // the main sender and any attached read-only OBS viewers (zero extra copies).
   void on_frame(const kp::Frame &f) {
     if (_stop || g_stop) return;
     if (f.width <= 0 || f.height <= 0) return;
@@ -223,62 +473,151 @@ private:
     if (y1 <= y0) return;
 
     const size_t rowb = static_cast<size_t>(f.width) * 4;
+
+    if (_low_latency.load(std::memory_order_relaxed)) {
+      if (!_staging || _staging.use_count() > 1) _staging = std::make_shared<FramePacket>();
+      const size_t strip_bytes = rowb * static_cast<size_t>(y1 - y0);
+      const size_t payload_len = kKpstHeader + strip_bytes;
+      const size_t total = kWsHeadroom + payload_len;
+      if (_staging->bytes.size() != total) _staging->bytes.resize(total);
+      uint8_t *pixels = _staging->bytes.data() + kWsHeadroom + kKpstHeader;
+      std::memcpy(pixels, f.data + static_cast<size_t>(y0) * rowb, strip_bytes);
+
+      const int64_t ts = epoch_ms();
+      uint8_t *h = _staging->bytes.data() + kWsHeadroom;
+      h[0] = 'K'; h[1] = 'P'; h[2] = 'S'; h[3] = 'T';
+      h[4] = static_cast<uint8_t>(f.width & 0xFF);
+      h[5] = static_cast<uint8_t>((f.width >> 8) & 0xFF);
+      h[6] = static_cast<uint8_t>(f.height & 0xFF);
+      h[7] = static_cast<uint8_t>((f.height >> 8) & 0xFF);
+      h[8] = static_cast<uint8_t>(y0 & 0xFF);
+      h[9] = static_cast<uint8_t>((y0 >> 8) & 0xFF);
+      h[10] = static_cast<uint8_t>(y1 & 0xFF);
+      h[11] = static_cast<uint8_t>((y1 >> 8) & 0xFF);
+      for (int i = 0; i < 8; i++) h[12 + i] = static_cast<uint8_t>((static_cast<uint64_t>(ts) >> (i * 8)) & 0xFFu);
+      const size_t ws_off = kp::ws::Connection::write_binary_header(_staging->bytes.data(), payload_len);
+      _staging->frame_offset = ws_off;
+      _staging->frame_len = (kWsHeadroom - ws_off) + payload_len;
+      _staging->width = f.width;
+      _staging->height = f.height;
+
+      std::shared_ptr<const FramePacket> ready = _staging;
+      {
+        std::lock_guard<std::mutex> l(_fm);
+        if (_pending) _skipped++;
+        if (_recycle && _recycle.use_count() == 1) {
+          _staging = std::move(_recycle);
+        } else {
+          _staging.reset();
+        }
+        _pending = ready;
+      }
+      _fcv.notify_one();
+
+      if (_hub->viewer_count.load(std::memory_order_relaxed) > 0) {
+        _hub->publish_frame(ready);
+      }
+      return;
+    }
+
+    if (!_staging || _staging.use_count() > 1) _staging = std::make_shared<FramePacket>();
+
     const size_t pic_bytes = rowb * static_cast<size_t>(f.height);
     const size_t payload_len = kKpfrHeader + pic_bytes;
     const size_t total = kWsHeadroom + payload_len;
-    if (_staging.bytes.size() != total) _staging.bytes.resize(total);
-    uint8_t *pixels = _staging.bytes.data() + kWsHeadroom + kKpfrHeader;
+    if (_staging->bytes.size() != total) _staging->bytes.resize(total);
+    uint8_t *pixels = _staging->bytes.data() + kWsHeadroom + kKpfrHeader;
     std::memcpy(pixels + static_cast<size_t>(y0) * rowb, f.data + static_cast<size_t>(y0) * rowb,
                 static_cast<size_t>(y1 - y0) * rowb);
     if (y1 < f.height) return;
 
     const int64_t ts = epoch_ms();
-    uint8_t *h = _staging.bytes.data() + kWsHeadroom;
+    uint8_t *h = _staging->bytes.data() + kWsHeadroom;
     h[0] = 'K'; h[1] = 'P'; h[2] = 'F'; h[3] = 'R';
     h[4] = static_cast<uint8_t>(f.width & 0xFF);
     h[5] = static_cast<uint8_t>((f.width >> 8) & 0xFF);
     h[6] = static_cast<uint8_t>(f.height & 0xFF);
     h[7] = static_cast<uint8_t>((f.height >> 8) & 0xFF);
     for (int i = 0; i < 8; i++) h[8 + i] = static_cast<uint8_t>((static_cast<uint64_t>(ts) >> (i * 8)) & 0xFFu);
-    _staging.payload_len = payload_len;
-    _staging.width = f.width;
-    _staging.height = f.height;
+    const size_t ws_off = kp::ws::Connection::write_binary_header(_staging->bytes.data(), payload_len);
+    _staging->frame_offset = ws_off;
+    _staging->frame_len = (kWsHeadroom - ws_off) + payload_len;
+    _staging->width = f.width;
+    _staging->height = f.height;
 
-    std::lock_guard<std::mutex> l(_fm);
-    if (_has_pending) _skipped++;
-    std::swap(_pending, _staging);
-    _has_pending = true;
+    std::shared_ptr<const FramePacket> ready = _staging;
+    {
+      std::lock_guard<std::mutex> l(_fm);
+      if (_pending) _skipped++;
+      // Recycle a previously consumed buffer when no viewer holds it, avoiding allocations in the common case.
+      if (_recycle && _recycle.use_count() == 1) {
+        _staging = std::move(_recycle);
+      } else {
+        _staging.reset();
+      }
+      _pending = ready;
+    }
     _fcv.notify_one();
+
+    if (_hub->viewer_count.load(std::memory_order_relaxed) > 0) {
+      _hub->publish_frame(ready);
+    }
   }
 
   void frame_loop() {
-    FramePacket pkt;
     while (!_stop && !g_stop) {
+      std::shared_ptr<const FramePacket> pkt;
       {
         std::unique_lock<std::mutex> l(_fm);
         _fcv.wait_for(l, std::chrono::milliseconds(100), [&] {
-          return _stop || g_stop || (_has_pending && _ack_ready);
+          return _stop || g_stop || (_pending && _ack_ready);
         });
         if (_stop || g_stop) break;
-        if (!_has_pending || !_ack_ready) continue;
-        std::swap(pkt, _pending);
-        _has_pending = false;
+        if (!_pending || !_ack_ready) continue;
+        pkt = std::move(_pending);
         _ack_ready = false;
       }
-      if (!_conn.send_binary_with_headroom(pkt.bytes.data(), pkt.payload_len)) {
+      if (!_conn.send_preframed_binary(pkt->bytes.data(), pkt->frame_offset, pkt->frame_len)) {
         _stop = true;
         break;
       }
       _sent++;
+      // Return buffer to _recycle if we were the sole remaining owner (0 viewers).
+      if (pkt.use_count() == 1) {
+        std::lock_guard<std::mutex> l(_fm);
+        if (!_recycle) _recycle = std::const_pointer_cast<FramePacket>(std::move(pkt));
+      }
     }
   }
 
   void status_loop() {
     uint32_t last_osd = 0;
+    uint32_t last_spec = 0;
+    kp::SpectrumFrame sf;
     int tick = 0;
     while (!_stop && !g_stop) {
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
       if (_stop || g_stop) break;
+      if (_radio) {
+        const uint32_t sseq = _radio->spectrum_data(sf);
+        if (sseq != 0 && sseq != last_spec) {
+          last_spec = sseq;
+          std::string j;
+          j.reserve(128 + sf.bins_db.size() * 6);
+          char hdr[160];
+          std::snprintf(hdr, sizeof(hdr),
+                        "{\"ev\":\"spectrum\",\"seq\":%u,\"start_mhz\":%.3f,\"end_mhz\":%.3f,\"floor_db\":%.1f,\"peak_db\":%.1f,\"bins\":[",
+                        sf.seq, sf.start_hz / 1e6, sf.end_hz / 1e6, sf.floor_db, sf.peak_db);
+          j += hdr;
+          char num[16];
+          for (size_t i = 0; i < sf.bins_db.size(); i++) {
+            std::snprintf(num, sizeof(num), i ? ",%.1f" : "%.1f", sf.bins_db[i]);
+            j += num;
+          }
+          j += "]}";
+          if (!_conn.send_text(j)) { _stop = true; break; }
+        }
+      }
 #if KP_HDZ
       if (_radio) {
         hdz::Osd o;
@@ -289,7 +628,9 @@ private:
                           ",\"rows\":" + std::to_string(o.rows) + ",\"cells\":[";
           for (int r = 0; r < o.rows; r++)
             for (int c = 0; c < o.cols; c++) j += (r || c ? "," : "") + std::to_string(o.cell[r][c]);
-          if (!_conn.send_text(j + "]}")) { _stop = true; break; }
+          j += "]}";
+          _hub->publish_osd(j);
+          if (!_conn.send_text(j)) { _stop = true; break; }
         }
       }
 #endif
@@ -297,7 +638,9 @@ private:
         const std::string j = "{\"ev\":\"status\",\"t\":" + std::to_string(epoch_ms()) +
                               ",\"sent\":" + std::to_string(_sent.load()) +
                               ",\"skipped\":" + std::to_string(_skipped.load()) +
+                              ",\"viewers\":" + std::to_string(_hub->viewer_count.load()) +
                               ",\"st\":" + _radio->status_json() + "}";
+        _hub->publish_status(j);
         if (!_conn.send_text(j)) { _stop = true; break; }
       }
     }
@@ -337,6 +680,7 @@ private:
         }
         _bus = r.after.bus;
         _port = r.after.port;
+        g_registry.update(_hub, _bus, _port);
         const std::string extra = ",\"bus\":" + std::to_string(_bus) + ",\"port\":" + jstr(_port) +
                                   ",\"usb\":" + std::to_string(r.after.superspeed ? 3 : 2);
         reply(op, !r.timed_out && r.status != wsdr::Usb3Switch::Failed,
@@ -356,6 +700,7 @@ private:
           }
           _bus = r.after.bus;
           _port = r.after.port;
+          g_registry.update(_hub, _bus, _port);
         }
         _radio->open(-1, _bus, _port);
         const std::string extra = ",\"bus\":" + std::to_string(_bus) + ",\"port\":" + jstr(_port);
@@ -408,6 +753,12 @@ private:
         if (!args(on)) return;
         _radio->set_smooth_lines(on != 0);
         reply(op, true, on ? "on" : "off");
+      } else if (op == "lowlat") {
+        int on = 0;
+        if (!args(on)) return;
+        _low_latency.store(on != 0, std::memory_order_relaxed);
+        _radio->set_strips(on != 0);
+        reply(op, true, on ? "on" : "off");
       } else if (op == "watchrate") {
         int r = 1;
         if (!args(r)) return;
@@ -419,6 +770,14 @@ private:
         if (!args(r, secs)) return;
         _radio->stream_test(r, secs);
         reply(op, true, "stream test started");
+      } else if (op == "spectrum") {
+        double start_hz = 5640e6, end_hz = 5960e6;
+        if (!(in >> start_hz >> end_hz)) {
+          start_hz = 5640e6;
+          end_hz = 5960e6;
+        }
+        _radio->spectrum(start_hz, end_hz);
+        reply(op, true, "spectrum");
       } else {
         reply(op, false, "unknown command");
       }
@@ -430,20 +789,128 @@ private:
   kp::ws::Connection _conn;
   int _bus = -1;
   std::string _port;
+  int _slot = -1;
+  std::shared_ptr<SessionHub> _hub;
   std::unique_ptr<kp::Radio> _radio;
   std::atomic<bool> _stop{false};
+  std::atomic<bool> _low_latency{false};
 
   std::mutex _cm;
   std::condition_variable _ccv;
   std::deque<std::string> _cmds;
 
-  FramePacket _staging;  // decoder thread only (swapped O(1) into _pending under _fm)
+  std::shared_ptr<FramePacket> _staging;  // decoder thread only
   std::mutex _fm;
   std::condition_variable _fcv;
-  FramePacket _pending;
-  bool _has_pending = false;
+  std::shared_ptr<const FramePacket> _pending;
+  std::shared_ptr<FramePacket> _recycle;
   bool _ack_ready = true;
   std::atomic<uint64_t> _sent{0}, _skipped{0};
+};
+
+// Read-only WebSocket viewer for OBS Browser Source (and secondary windows). Mirrors frames, status, and OSD
+// from a matching active AdapterWsSession, waiting and auto-reattaching seamlessly across reconnects.
+class ViewerWsSession {
+public:
+  ViewerWsSession(kp::ws::Socket s, int slot, int bus, std::string port)
+      : _conn(s), _slot(slot), _bus(bus), _port(std::move(port)), _sink(std::make_shared<ViewerSink>()) {}
+
+  void run(const kp::ws::HttpRequest &req) {
+    if (!_conn.upgrade(req)) return;
+
+    std::thread send_th([this] { send_loop(); });
+
+    std::string msg;
+    bool is_bin = false;
+    while (!_stop && !g_stop && _conn.recv_message(msg, &is_bin)) {
+      if (is_bin) continue;
+      if (msg == "ack" || msg.rfind("ack ", 0) == 0) {
+        std::lock_guard<std::mutex> l(_sink->m);
+        _sink->ack_ready = true;
+        _sink->cv.notify_one();
+      }
+    }
+
+    _stop = true;
+    {
+      std::lock_guard<std::mutex> l(_sink->m);
+      _sink->stop = true;
+      _sink->cv.notify_all();
+    }
+    g_registry.notify_all();
+    _conn.close();
+    if (send_th.joinable()) send_th.join();
+  }
+
+private:
+  void send_loop() {
+    while (!_stop && !g_stop) {
+      auto hub = g_registry.find(_slot, _bus, _port);
+      if (!hub) {
+        if (!_sent_waiting) {
+          if (!_conn.send_text("{\"ev\":\"waiting\"}")) { _stop = true; break; }
+          _sent_waiting = true;
+        }
+        g_registry.wait_change(500);
+        continue;
+      }
+
+      {
+        std::lock_guard<std::mutex> l(_sink->m);
+        _sink->detached = false;
+        _sink->ack_ready = true;
+      }
+      hub->attach(_sink);
+      _sent_waiting = false;
+
+      const std::string attached_msg =
+          "{\"ev\":\"attached\",\"slot\":" + std::to_string(hub->slot) +
+          ",\"bus\":" + std::to_string(hub->bus) + ",\"port\":" + jstr(hub->port) + "}";
+      if (!_conn.send_text(attached_msg)) {
+        hub->detach(_sink);
+        _stop = true;
+        break;
+      }
+
+      while (!_stop && !g_stop) {
+        std::shared_ptr<const FramePacket> pkt;
+        std::string st, osd;
+        bool has_st = false, has_osd = false, detached = false;
+        {
+          std::unique_lock<std::mutex> l(_sink->m);
+          _sink->cv.wait_for(l, std::chrono::milliseconds(100), [&] {
+            return _stop || g_stop || _sink->stop || _sink->detached ||
+                   _sink->has_status || _sink->has_osd || (_sink->pending_frame && _sink->ack_ready);
+          });
+          if (_stop || g_stop || _sink->stop) break;
+          detached = _sink->detached;
+          if (_sink->has_status) { st = std::move(_sink->pending_status); _sink->has_status = false; has_st = true; }
+          if (_sink->has_osd) { osd = std::move(_sink->pending_osd); _sink->has_osd = false; has_osd = true; }
+          if (_sink->pending_frame && _sink->ack_ready) {
+            pkt = std::move(_sink->pending_frame);
+            _sink->ack_ready = false;
+          }
+        }
+        if (has_st && !_conn.send_text(st)) { _stop = true; break; }
+        if (has_osd && !_conn.send_text(osd)) { _stop = true; break; }
+        if (pkt && !_conn.send_preframed_binary(pkt->bytes.data(), pkt->frame_offset, pkt->frame_len)) {
+          _stop = true;
+          break;
+        }
+        if (detached) break;
+      }
+
+      hub->detach(_sink);
+    }
+  }
+
+  kp::ws::Connection _conn;
+  int _slot = -1;
+  int _bus = -1;
+  std::string _port;
+  std::shared_ptr<ViewerSink> _sink;
+  std::atomic<bool> _stop{false};
+  bool _sent_waiting = false;
 };
 
 bool is_allowed_ws_origin(const std::string &origin, int bound_port) {
@@ -452,7 +919,7 @@ bool is_allowed_ws_origin(const std::string &origin, int bound_port) {
   return origin == "http://127.0.0.1:" + p || origin == "http://localhost:" + p;
 }
 
-void handle_client(kp::ws::Socket s, fs::path site_root, int bound_port) {
+void handle_client(kp::ws::Socket s, fs::path site_root, int bound_port, bool prefer_disk) {
   kp::ws::HttpRequest req;
   if (!kp::ws::read_http_request(s, req)) {
     kp::ws::close_socket(s);
@@ -462,7 +929,7 @@ void handle_client(kp::ws::Socket s, fs::path site_root, int bound_port) {
   auto up_it = req.headers.find("upgrade");
   const bool is_ws = up_it != req.headers.end() && kp::ws::lower_ascii(up_it->second) == "websocket";
 
-  if (is_ws && req.path == "/ws/adapter") {
+  if (is_ws && (req.path == "/ws/adapter" || req.path == "/ws/view")) {
     const auto orig_it = req.headers.find("origin");
     const std::string origin = orig_it != req.headers.end() ? orig_it->second : "";
     if (!is_allowed_ws_origin(origin, bound_port)) {
@@ -473,8 +940,10 @@ void handle_client(kp::ws::Socket s, fs::path site_root, int bound_port) {
     }
     const auto q = kp::ws::parse_query(req.query);
     int bus = -1;
+    int slot = -1;
     std::string port;
     if (auto it = q.find("bus"); it != q.end() && !it->second.empty()) bus = std::atoi(it->second.c_str());
+    if (auto it = q.find("slot"); it != q.end() && !it->second.empty()) slot = std::atoi(it->second.c_str());
     if (auto it = q.find("port"); it != q.end()) port = it->second;
     if (auto it = q.find("id"); it != q.end() && !it->second.empty()) {
       const size_t col = it->second.find(':');
@@ -483,17 +952,29 @@ void handle_client(kp::ws::Socket s, fs::path site_root, int bound_port) {
         port = it->second.substr(col + 1);
       }
     }
-    KP_LOGI("host: ws connect bus=%d port=%s", bus, port.empty() ? "any" : port.c_str());
-    AdapterWsSession sess(s, bus, port);
+    if (req.path == "/ws/view") {
+      KP_LOGI("host: viewer connect slot=%d bus=%d port=%s", slot, bus, port.empty() ? "any" : port.c_str());
+      ViewerWsSession viewer(s, slot, bus, port);
+      viewer.run(req);
+      KP_LOGI("host: viewer disconnect slot=%d bus=%d port=%s", slot, bus, port.empty() ? "any" : port.c_str());
+      return;
+    }
+    KP_LOGI("host: ws connect slot=%d bus=%d port=%s", slot, bus, port.empty() ? "any" : port.c_str());
+    AdapterWsSession sess(s, bus, port, slot);
     sess.run(req);
-    KP_LOGI("host: ws disconnect bus=%d port=%s", bus, port.empty() ? "any" : port.c_str());
+    KP_LOGI("host: ws disconnect slot=%d bus=%d port=%s", slot, bus, port.empty() ? "any" : port.c_str());
     return;
   }
 
   if (req.path == "/api/info") {
     kp::ws::send_http_text(s, 200, "OK", "application/json",
-                           std::string("{\"host\":\"kepyur-host\",\"version\":1,\"max_feeds\":4,\"arch\":\"") +
+                           std::string("{\"host\":\"open58-host\",\"version\":1,\"max_feeds\":4,\"obs\":true,\"arch\":\"") +
                                kBuildArch + "\"}");
+    kp::ws::close_socket(s);
+    return;
+  }
+  if (req.path == "/api/sessions") {
+    kp::ws::send_http_text(s, 200, "OK", "application/json", g_registry.to_json());
     kp::ws::close_socket(s);
     return;
   }
@@ -515,7 +996,7 @@ void handle_client(kp::ws::Socket s, fs::path site_root, int bound_port) {
     return;
   }
 
-  serve_static_file(s, site_root, req.path);
+  serve_static_file(s, site_root, req.path, prefer_disk);
   kp::ws::close_socket(s);
 }
 
@@ -532,27 +1013,33 @@ void on_signal(int) {
 int main(int argc, char **argv) {
   int port = 8080;
   bool port_explicit = false;
+  bool site_explicit = false;
+#ifdef _WIN32
+  bool open_browser = (argc == 1);  // double-clicking the standalone .exe opens the UI automatically
+#else
   bool open_browser = false;
+#endif
   fs::path site_root = default_site_dir(argc > 0 ? argv[0] : nullptr);
 
   for (int i = 1; i < argc; i++) {
     const std::string k = argv[i];
     if (k == "--port" && i + 1 < argc) { port = std::atoi(argv[++i]); port_explicit = true; }
-    else if (k == "--site" && i + 1 < argc) site_root = fs::path(argv[++i]);
+    else if (k == "--site" && i + 1 < argc) { site_root = fs::path(argv[++i]); site_explicit = true; }
     else if (k == "--open") open_browser = true;
+    else if (k == "--no-open") open_browser = false;
     else if (k == "-v") kp::set_log_debug(true);
     else {
-      std::fprintf(stderr, "usage: kepyur-host [--port 8080] [--site DIR] [--open] [-v]\n");
+      std::fprintf(stderr, "usage: open58-host [--port 8080] [--site DIR] [--open] [--no-open] [-v]\n");
       return 2;
     }
   }
 
   std::error_code ec;
   site_root = fs::weakly_canonical(site_root, ec);
-  if (int n = kp::avoid_usb_cores()) KP_LOGI("kepyur-host: on %d CPUs, off 0 and 1 (the USB driver's)", n);
+  if (int n = kp::avoid_usb_cores()) KP_LOGI("open58-host: on %d CPUs, off 0 and 1 (the USB driver's)", n);
 
   if (!kp::ws::init_sockets()) {
-    std::fprintf(stderr, "kepyur-host: failed to initialize sockets\n");
+    std::fprintf(stderr, "open58-host: failed to initialize sockets\n");
     return 1;
   }
 
@@ -569,12 +1056,15 @@ int main(int argc, char **argv) {
     const int try_port = port + attempt;
     kp::ws::Socket s = ::socket(AF_INET, SOCK_STREAM, 0);
     if (s == kp::ws::kInvalidSocket) {
-      std::fprintf(stderr, "kepyur-host: socket() failed\n");
+      std::fprintf(stderr, "open58-host: socket() failed\n");
       return 1;
     }
     int one = 1;
 #ifdef _WIN32
     setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char *>(&one), sizeof one);
+    int fast_path = 1;
+    DWORD ignored_bytes = 0;
+    WSAIoctl(s, SIO_LOOPBACK_FAST_PATH, &fast_path, sizeof fast_path, nullptr, 0, &ignored_bytes, nullptr, nullptr);
 #else
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&one), sizeof one);
 #endif
@@ -590,20 +1080,29 @@ int main(int argc, char **argv) {
     kp::ws::close_socket(s);
   }
   if (srv == kp::ws::kInvalidSocket) {
-    std::fprintf(stderr, "kepyur-host: cannot bind 127.0.0.1:%d%s (port already in use?)\n", port,
+    std::fprintf(stderr, "open58-host: cannot bind 127.0.0.1:%d%s (port already in use?)\n", port,
                  port_explicit ? "" : "..+19");
     return 1;
   }
   if (bound_port != port) {
-    std::fprintf(stdout, "kepyur-host: port %d is in use, using %d instead\n", port, bound_port);
+    std::fprintf(stdout, "open58-host: port %d is in use, using %d instead\n", port, bound_port);
   }
   port = bound_port;
   g_listen_sock = srv;
 
   const std::string url = "http://127.0.0.1:" + std::to_string(port) + "/";
-  std::fprintf(stdout, "kepyur-host (%s) listening on %s\n", kBuildArch, url.c_str());
-  std::fprintf(stdout, "serving site: %s%s\n", site_root.string().c_str(),
-               fs::exists(site_root / "index.html", ec) ? "" : " (WARNING: index.html not found)");
+  const bool has_disk = fs::exists(site_root / "index.html", ec);
+  const bool has_embedded = kp::embedded_asset_count() > 0;
+  const bool prefer_disk = site_explicit || (!has_embedded && has_disk);
+  std::fprintf(stdout, "open58-host (%s) listening on %s\n", kBuildArch, url.c_str());
+  if (prefer_disk && has_disk) {
+    std::fprintf(stdout, "serving site from disk: %s\n", site_root.string().c_str());
+  } else if (has_embedded) {
+    std::fprintf(stdout, "serving embedded web UI (%zu assets)\n", kp::embedded_asset_count());
+  } else {
+    std::fprintf(stdout, "serving site: %s (WARNING: index.html not found and no embedded UI)\n",
+                 site_root.string().c_str());
+  }
   std::fflush(stdout);
 
   if (open_browser) {
@@ -618,7 +1117,7 @@ int main(int argc, char **argv) {
       if (g_stop) break;
       continue;
     }
-    std::thread(handle_client, client, site_root, port).detach();
+    std::thread(handle_client, client, site_root, port, prefer_disk).detach();
   }
 
   if (g_listen_sock != kp::ws::kInvalidSocket) {

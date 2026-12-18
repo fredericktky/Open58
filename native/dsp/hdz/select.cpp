@@ -7,6 +7,15 @@ namespace hdz {
 
 void AntennaSelect::process(int16_t *a, int16_t *b, size_t pairs, bool locked, float reading_db) {
   prep_.process(b, pairs);
+  process_aligned(a, b, pairs, locked, reading_db);
+}
+
+void AntennaSelect::process_ahead(int16_t *a, int16_t *b, size_t pairs, bool locked, float reading_db) {
+  const int16_t *b_aligned = prep_.process_ahead(b, pairs);
+  process_aligned(a, b_aligned, pairs, locked, reading_db);
+}
+
+void AntennaSelect::process_aligned(int16_t *a, const int16_t *b, size_t pairs, bool locked, float reading_db) {
   while (pairs) {
     const int m = int(std::min<size_t>(pairs, size_t(BLOCK - fill_)));
     const int16_t *in[2] = {a, b};
@@ -22,9 +31,11 @@ void AntennaSelect::process(int16_t *a, int16_t *b, size_t pairs, bool locked, f
     }
     const int16_t *x = in[sel_];
     const int di = di_[sel_], dq = dq_[sel_];
-    for (int i = 0; i < m; i++) {
-      a[2 * i] = int16_t(std::clamp(x[2 * i] - di, -32768, 32767));
-      a[2 * i + 1] = int16_t(std::clamp(x[2 * i + 1] - dq, -32768, 32767));
+    if (sel_ != 0 || di != 0 || dq != 0) {
+      for (int i = 0; i < m; i++) {
+        a[2 * i] = int16_t(std::clamp(x[2 * i] - di, -32768, 32767));
+        a[2 * i + 1] = int16_t(std::clamp(x[2 * i + 1] - dq, -32768, 32767));
+      }
     }
     fill_ += m;
     if (fill_ == BLOCK) block_done(locked, reading_db);
