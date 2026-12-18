@@ -55,12 +55,84 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$KEPYUR_KEYSTORE"
           nix-shell --run "cd android && gradle --no-daemon -q assemblePhoneRelease assembleQuestRelease"
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: |
+            android/app/build/outputs/apk/phone/release/app-phone-release.apk
+            android/app/build/outputs/apk/quest/release/app-quest-release.apk
+
+  windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Submodules
+        run: |
+          git submodule update --init third_party/libusb third_party/wifi-sdr
+          git -C third_party/wifi-sdr submodule update --init external/devourer
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/app/package-lock.json
+
+      - name: Build the web UI
+        run: cd web/app && npm ci && npm run build
+
+      - name: Build the executables
+        run: scripts/build-windows.sh
+
+      - name: Build the AVX2 executables
+        run: scripts/build-windows-avx2.sh
+
+      - name: Package
+        run: |
+          d=open58-windows
+          mkdir -p $d/build/windows $d/build/windows-avx2 $d/build/web $d/scripts/windows
+          cp build/windows/{open58-host,kp_live,wsdr_usbmode,hdz_replay}.exe $d/build/windows/
+          cp build/windows-avx2/{open58-host-avx2,kp_live-avx2}.exe $d/build/windows-avx2/
+          cp -r build/web/site $d/build/web/
+          cp scripts/windows/{kepyur.ps1,watch.cmd,hdz-debug.ps1} $d/scripts/windows/
+          cp Open58-Web.bat Open58-Web-AVX2.bat Open58.bat LICENSE THIRD_PARTY_NOTICES.md $d/
+          zip -qr open58-windows.zip $d
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            open58-windows.zip
+            build/windows/open58-host.exe
+            build/windows-avx2/open58-host-avx2.exe
+
+  publish:
+    needs: [apk, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+
+      - name: Extract notes
+        run: |
+          awk -v v="$GITHUB_REF_NAME" '/^## /{p=($2==v); next} p' CHANGELOG.md > notes.md
+
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          out=android/app/build/outputs/apk
-          cp $out/phone/release/app-phone-release.apk "open58-$GITHUB_REF_NAME-android.apk"
-          cp $out/quest/release/app-quest-release.apk "open58-$GITHUB_REF_NAME-quest.apk"
-          gh release create "$GITHUB_REF_NAME" "open58-$GITHUB_REF_NAME-android.apk" "open58-$GITHUB_REF_NAME-quest.apk" \
+          cp out/apk/phone/release/app-phone-release.apk "open58-$GITHUB_REF_NAME-android.apk"
+          cp out/apk/quest/release/app-quest-release.apk "open58-$GITHUB_REF_NAME-quest.apk"
+          cp out/windows/open58-windows.zip "open58-$GITHUB_REF_NAME-windows.zip"
+          cp out/windows/build/windows/open58-host.exe "open58-$GITHUB_REF_NAME-windows.exe"
+          cp out/windows/build/windows-avx2/open58-host-avx2.exe "open58-$GITHUB_REF_NAME-windows-avx2.exe"
+          gh release create "$GITHUB_REF_NAME" \
+            "open58-$GITHUB_REF_NAME-android.apk" \
+            "open58-$GITHUB_REF_NAME-quest.apk" \
+            "open58-$GITHUB_REF_NAME-windows.zip" \
+            "open58-$GITHUB_REF_NAME-windows.exe" \
+            "open58-$GITHUB_REF_NAME-windows-avx2.exe" \
             --title "Open58 $GITHUB_REF_NAME" --notes-file notes.md --verify-tag
