@@ -44,6 +44,7 @@ test('connect_happy_path', async () => {
   expect(s.worker.sent).toContain('diversity 1');
   expect(s.worker.sent).toContain('comb 1');
   expect(s.worker.sent).toContain('smooth 1');
+  expect(s.worker.sent).toContain('watchrate 2'); // 20 MS/s unless Settings' Analog at 40 MS/s is on
   expect(s.worker.sent.some((c) => c.startsWith('hdzformat'))).toBe(false); // the radio picks the HDZero format itself
   expect(s.app.channels.length).toBeGreaterThan(0);
 });

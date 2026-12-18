@@ -46,6 +46,9 @@ export function makePrefs(storage) {
     /** HDZero block hiding (off-grid channels: the boxes next to the adapter's DC hidden) */
     get hide() { return bool('hide', true); },
     set hide(v) { write('hide', !!v); },
+    /** Analog at 40 MS/s, the chip tuned beside the channel (off: 20 MS/s) */
+    get rate40() { return bool('rate40', false); },
+    set rate40(v) { write('rate40', !!v); },
     /** "combine" | "best" */
     get diversity() { return diversityFrom(read('diversity') ?? null, null); },
     set diversity(v) { write('diversity', v); },

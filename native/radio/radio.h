@@ -21,9 +21,10 @@
 #include <thread>
 #include <vector>
 
-#include "analog_gain.h"
 #include "combine.h"
 #include "blind_spot_repair.h"
+#include "analog_gain.h"
+#include "picture_grade.h"
 #include "rules.h"
 #include "spectrum.h"
 #include "video.h"
@@ -77,18 +78,20 @@ public:
   void idle();
   // End a scan now: watch what it has found so far (as when it finishes), else idle. No-op outside a scan.
   void stop_scan();
-  // Debug, analog: the rate watch uses (2 = 20 MS/s, the default; 1 = 40 MS/s); takes effect on the next
-  // watch(). Also clears a 20 MS/s fallback. HDZero sets its rate from the format.
+  // Analog: the rate watch uses (2 = 20 MS/s, the default; 1 = 40 MS/s, the chip tuned beside the carrier: rules.h
+  // analog_centre; 20 all the same on USB 2); takes effect on the next watch(). Also clears a 20 MS/s fallback.
+  // HDZero sets its rate from the format.
   void set_watch_rate(int rate_sel);
   // Auto system (rules.h AutoKind), on by default: a watch that shows no picture tries the same channel as the
   // other system, and stays with the one that shows a picture. The status's "watch" kind says which it is on.
   // Off: a watch decodes as the system it was asked for, whatever is there. Takes effect at once.
   void set_auto_kind(bool on);
-  // Gain from the next tune on. >= kGainAuto (the default): each system's own way, analog one of 30, 15 or
-  // 0 dB by the stream's level (analog_gain.h AnalogGain), HDZero following the signal level from
-  // kGainStart (rules.h GainControl); the chip's AGC steps upset both. 0 .. 49: fixed, dB, both systems.
-  // < 0: the chip's AGC for both (debug).
-  static constexpr double kGainAuto = 999, kGainStart = 12;
+  // Gain from the next tune on. >= kGainAuto (the default): each system's own way, analog one of three rungs, 30 dB
+  // for a weak signal, 15 or 0 for one that would reach the receiver's ceiling (analog_gain.h AnalogGain, fpvDROID's;
+  // a scan and the stream test at kGainScan), HDZero following the signal level from kGainStart (rules.h
+  // GainControl); the chip's AGC steps upset both. 0 .. 49: fixed, dB, both systems. < 0: the chip's AGC for both
+  // (debug).
+  static constexpr double kGainAuto = 999, kGainStart = 12, kGainScan = 15;
   void set_gain(double db);
   // Analog: the comb filter (PictureOpts::comb: one 3-line comb over whole lines, NTSC and PAL), taken at the next
   // watch(): fine detail kept, no rainbow fringes on it or on OSD text, for more decode CPU. Off by default.
@@ -110,6 +113,13 @@ public:
   // HDZero: how many picture rows a strip has, from the next frame on. kHdzStripRows unless said: 80 lines, 1.9 ms
   // of picture, 9 strips a frame.
   static constexpr int kHdzStripRows = 10;
+  // The picture grade's lines (picture_grade.h: poor past the first, ok again past the second): analog by the sync's
+  // depth over its noise (DecoderStats::sync_snr), HDZero by the share of its 8 x 8 halves damaged (blocks.h).
+  // Set on recordings by where the picture turns hard to fly on (docs/DEVELOPMENT.md, "Picture grade").
+  // shortcut: first guess from recordings, confirm in the air
+  static constexpr float kPoorSyncSnr = 7.f, kOkSyncSnr = 9.f;
+  // shortcut: first guess from recordings, confirm in the air
+  static constexpr float kPoorDamaged = 0.45f, kOkDamaged = 0.30f;
   void set_hdz_strip_rows(int rows) { _hdz_rows = rows; }
   // What a watch does with the adapter's two antennas, from the next watch on (the scan listens on A).
   // One (the default): antenna A. Combine: both combined (analog: added in phase, dsp/combine.h; HDZero: carrier
@@ -146,7 +156,7 @@ public:
   //            0 if it does not
   //   screen   from there to the display lighting it, as note_screen has it (the app, front-buffer drawing: half
   //            a refresh, the mean wait for the scan to pass a line; a Quest layer: half a refresh and the
-  //            runtime's lead; estimates); 0, and not in "latency", where it is not known (the phone
+  //            compositor's take to lit, as measured on one headset; estimates); 0, and not in "latency", where it is not known (the phone
   //            compositor's queue)
   // Not in it: the camera and the transmitter, the adapter and USB before a bank arrives (a bank is 0.2 ms).
   void note_display(double ms) { _display_ms = static_cast<float>(ms); }
@@ -173,7 +183,7 @@ private:
     uint64_t seq;
     uint32_t gen;
     double fs, centre_hz, shift_hz;
-    double gain_db;       // the chip's stamp: the gain it was taken at (BankMeta::gain_db; < 0: none)
+    double gain_db;       // the gain the chip took it at (wifi-sdr's stamp, BankMeta::gain_db; < 0: not known)
     Clock::time_point t;  // when it arrived
     bool hole = false;    // zeros in place of a bank the stream lost (or a stale one): no signal in it
   };
@@ -185,8 +195,8 @@ private:
 
   // ---- shared (radio.cpp) ----
   void dsp_loop();
-  void on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, double fs, double centre, double shift, double gain_db,
-               bool hole = false);
+  void on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, double fs, double centre, double shift,
+               double gain_db, bool hole = false);
   void tune(double hz, int rate_sel, Kind kind);
   void handle_scan(Bank &b);
   ScanStep scan_next();  // the step in hand, done capturing; starts the retune to the one after it
@@ -205,6 +215,7 @@ private:
     int bars;           // 0 while not locked
     double load;        // the busiest stage
     double latency_ms;  // 0: none yet
+    bool poor;          // locked, and the picture grade says it is hard to fly on (the apps' edges)
   };
   uint64_t drops() const;  // every queue's, since open()
 
@@ -220,6 +231,7 @@ private:
   Mode _mode = Mode::Idle;
   uint64_t _mode_epoch = 0;  // bumped on every mode change; the DSP thread restarts its state
   double _watch_hz = 0, _req_hz = 0;
+  double _req_centre = 0;  // tune(): the chip's centre where it was put beside the carrier (0: the nearest, as ever)
   Kind _watch_kind = Kind::Analog;
   int _req_rate = 1;
   int _scan_systems = kBoth;
@@ -232,6 +244,7 @@ private:
   double _gain_now = -1, _gain_max = 0;  // status: the gain in use (-1: the chip's AGC); the receiver's range
   Diversity _div_req = Diversity::One;  // set_diversity
   int _paths = 1;                       // what the adapter has
+  std::atomic<double> _beside{0};       // tune(): the carrier from the frequency the chip was asked for (Hz)
   std::atomic<int> _ants{1};            // antennas the watch listens to (DSP thread writes)
   std::atomic<int> _ant_active{-1};     // Best: the antenna receiving now (DSP thread writes); -1: not a Best watch
   FaultWindow _faults;            // stream restarts in this watch
@@ -261,6 +274,7 @@ private:
   std::atomic<bool> _strips{false};   // set_strips
   std::atomic<bool> _hide_blocks{true};  // set_hide_blocks
   std::atomic<bool> _smooth{true};    // set_smooth_lines
+  std::atomic<bool> _picture_poor{false};  // the watched system's PictureGrade, as its decode thread last set it
   std::atomic<int> _hdz_rows{kHdzStripRows};  // set_hdz_strip_rows
   std::atomic<float> _display_ms{0};  // note_display
   std::atomic<float> _screen_ms{0};   // note_screen
@@ -272,8 +286,10 @@ private:
   uint64_t _epoch_seen = ~0ull;
   uint32_t _gen_seen = ~0u;  // the stream the watch last had a bank of (~0: none, a reopen sets it so)
   GainControl _agc;          // HDZero's gain follower (here: tune() reads it)
-  AnalogGain _again;         // an analog watch's gain on Auto (tune() reads it too)
-  StampedGain _stamps;       // the gain each watched bank was taken at (DSP thread)
+  AnalogGain _again;         // an analog watch's gain on Auto (tune() reads its pick too) ...
+  LevelReading _level;       // ... the watched stream's size, as its banks give it
+  double _again_hz = 0;      // the carrier those are of
+  bool _again_held = false;  // held at the top rung: 40 MS/s with the carrier off the stream's centre
   BlindSpotRepair _repair;   // analog: the adapter's DC filter undone, ahead of the combiner (DSP thread)
   // scan
   std::vector<ScanStep> _plan;
@@ -308,7 +324,7 @@ private:
   void on_frame(const Frame &f);
   bool watch_fault(double hz);
   void measure_snr(const std::vector<cf> &iq, double fs);
-  double watch_gain_analog(const Bank &b);  // DSP thread: Auto gain from the bank just unpacked; the gain it was taken at
+  void watch_gain_analog(const Bank &b);  // DSP thread: Auto gain, from the bank just unpacked
   void scan_analog(Bank &b);
   void scan_analog_done();
   void unpack(const Bank &b, std::vector<cf> &out, std::vector<cf> *out_b = nullptr);
@@ -383,7 +399,7 @@ private:
   void status_hdz(std::ostream &o);  // under _m: "video", "link" and the pipeline's numbers
   WatchNow now_hdz();
   void resample_b_loop();
-  void gain_bank();  // DSP thread: the level of the bank in _hiq, and the gain that follows it
+  void gain_bank(const Bank &b);  // DSP thread: the level of the bank in _hiq, and the gain that follows it
   void frontend_loop();
   void equalize_loop();
   void decode_hdz_loop();
@@ -487,6 +503,7 @@ private:
   double _cpu_b_t0 = 0;                // DSP thread: _b_cpu_s a second ago
   double _lv_power = 0, _lv_power_b = 0;  // sum of I^2 + Q^2 over the stretch so far, each antenna
   int _lv_banks = 0;
+  bool _lv_off = false;  // a bank of the stretch so far was not taken at the gain in use (its stamp)
   // scan
   std::vector<int16_t> _hcap;
   double _cap_shift = 0;

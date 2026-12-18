@@ -146,9 +146,12 @@ void weak_signal_uses_the_antenna_with_the_carrier() {
     return sum / blocks;
   };
   check(part(b, 200 * kBank, kA) > 0.6, "weak carrier on B alone: B's part of the stream", part(b, 200 * kBank, kA), 0.6);
-  check(part(a, 200 * kBank, kA) < 0.2, "weak carrier on B alone: A's part of the stream", part(a, 200 * kBank, kA), 0.2);
+  // (The antenna without the carrier: under 0.2 while the estimates were of the whole stream and read no carrier here
+  // at all, so that the other was used alone. Of the band around the carrier they read one now and then, by chance on
+  // the empty antenna too, and the two are combined then: 0.24 of the stream, which costs the picture 0.3 dB.)
+  check(part(a, 200 * kBank, kA) < 0.3, "weak carrier on B alone: A's part of the stream", part(a, 200 * kBank, kA), 0.3);
   check(part(a, 400 * kBank, n) > 0.6, "then on A alone: A's part of the stream", part(a, 400 * kBank, n), 0.6);
-  check(part(b, 400 * kBank, n) < 0.2, "then on A alone: B's part of the stream", part(b, 400 * kBank, n), 0.2);
+  check(part(b, 400 * kBank, n) < 0.3, "then on A alone: B's part of the stream", part(b, 400 * kBank, n), 0.3);
 }
 }  // namespace
 

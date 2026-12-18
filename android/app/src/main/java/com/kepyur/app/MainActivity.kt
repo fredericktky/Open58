@@ -107,6 +107,7 @@ open class MainActivity : Activity() {
         Native.setComb(prefs.comb)  // the native Radio lives for the whole process
         Native.setStrips(prefs.strips)
         Native.setDiversity(diversityMode())
+        Native.setWatchRate(if (prefs.rate40) 1 else 2)
         Native.log("start, mode=$mode, ${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE}")
         buildUi()
         val f = IntentFilter().apply {
@@ -457,7 +458,7 @@ open class MainActivity : Activity() {
         placeStats(rs)
         controls.setChannel(v.channel.substringBefore(" ·"))
         placeControls(letterboxDp)
-        stripes.show(v.left, v.right, v.pulse)
+        stripes.show(v.edge, v.pulse)
         staticView.running = v.showStatic
         // the usb test runs idle: the panel stays out of its way
         val sheet = if (testRunning) Sheet.NONE else sheetFor(state, m, flying)
@@ -484,7 +485,7 @@ open class MainActivity : Activity() {
         if (s != AppState.RUNNING) { controls.hide(); if (panelShown) showPanel(false) }   // no stale panel after a replug
         if (s == AppState.RUNNING || unplugged) card.hide() else {   // unplugged mid-flight: the video view's own warning, no card
             card.visibility = View.VISIBLE
-            staticView.running = false; stripes.show(Tone.NONE, Tone.NONE, false)   // nothing animates under the card
+            staticView.running = false; stripes.show(Tone.NONE, false)   // nothing animates under the card
         }
         val again = { c: Context -> primaryButton(c, "Try again", R.drawable.ic_refresh) { closeRadio(); state = AppState.NO_ADAPTER; connect() } }
         when (s) {
@@ -651,10 +652,11 @@ open class MainActivity : Activity() {
             "comb" -> { Native.setComb(prefs.comb); Native.log("settings: comb ${prefs.comb}") }
             "diversity" -> { Native.setDiversity(diversityMode()); Native.log("settings: diversity ${prefs.diversity}") }
             "strips" -> { Native.setStrips(prefs.strips); Native.log("settings: strips ${prefs.strips}") }  // (from the next field or frame)
+            "rate40" -> { Native.setWatchRate(if (prefs.rate40) 1 else 2); Native.log("settings: analog at 40 MS/s ${prefs.rate40}") }
         }
         // the decoder is rebuilt by a new watch; the readout follows prefs on the next poll
         // (watchingHz outlives the watch: only a watch in the last status is rebuilt)
-        if ((key == "comb" || key == "diversity") && lastRs?.watch != null && state == AppState.RUNNING) watch(watchingHz, watchingKind)
+        if ((key == "comb" || key == "diversity" || (key == "rate40" && watchingKind == Native.ANALOG)) && lastRs?.watch != null && state == AppState.RUNNING) watch(watchingHz, watchingKind)
     }
 
     /** Settings' Back. */

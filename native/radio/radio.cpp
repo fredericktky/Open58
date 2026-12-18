@@ -170,10 +170,14 @@ void Radio::start_stream() {
     static const std::vector<uint8_t> zeros(wsdr::Stream8822b::kBankSamples * 8);
     if (m.gap && m.gap <= kGapFill)
       for (uint32_t g = m.gap; g && n <= zeros.size(); g--)
-        on_bank(zeros.data(), n, m.seq - g, m.gen, m.fs, m.centre_hz, m.shift_hz, -1, true);
+        on_bank(zeros.data(), n, m.seq - g, m.gen, m.fs, m.centre_hz, m.shift_hz + _beside, -1, true);
     // a stale bank (BankMeta::stale) partly holds an older bank and the chip's own words: zeros too, as for a gap
+    // (the shift: the watched carrier from the chip's centre, which tune() may have put beside it. A bank still of
+    // the tuning before fails the watches' check of centre + shift as it did, unless both asked the chip for the same
+    // frequency, and then it is tuned as the new ones are.)
     const bool stale = m.stale && n <= zeros.size();
-    on_bank(stale ? zeros.data() : b, n, m.seq, m.gen, m.fs, m.centre_hz, m.shift_hz, m.gain_db, stale);
+    on_bank(stale ? zeros.data() : b, n, m.seq, m.gen, m.fs, m.centre_hz, m.shift_hz + _beside,
+            m.stale ? -1 : m.gain_db, stale);
   });
 }
 
@@ -232,8 +236,8 @@ void Radio::close() {
 }
 
 // Receiver stream thread: copy only.
-void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, double fs, double centre, double shift, double gain_db,
-                    bool hole) {
+void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, double fs, double centre, double shift,
+                    double gain_db, bool hole) {
   thread_local bool boosted = false;
   if (!boosted) {
     boosted = true;
@@ -278,13 +282,24 @@ void Radio::tune(double hz, int rate_sel, Kind kind) {
   s.wide = true;
   {
     std::lock_guard<std::mutex> l(_m);
+    // An analog watch: the chip's centre is the rule's (analog_centre: beside the carrier at 40 MS/s), asked for as
+    // the frequency itself, and how far the carrier lies from it goes onto every bank's shift (start_stream). Only
+    // where the chip has a 40 MHz channel at that centre (5090 to 6155 MHz: wifi-sdr Receiver::channel_for).
+    _req_centre = 0;
+    if (_mode == Mode::Watch && kind == Kind::Analog) {
+      const double c = analog_centre(hz, wsdr::Receiver::rate_of(rate_sel));
+      if (c != analog_centre(hz, 20e6) && c >= 5090e6 && c <= 6155e6) {
+        s.freq = _req_centre = c;
+        KP_LOGI("radio: the chip's centre %.0f MHz, the carrier %+.1f MHz beside it", c / 1e6, (hz - c) / 1e6);
+      }
+    }
+    _beside = hz - s.freq;
     // Auto: HDZero's follower; an analog watch's pick; a scan, a sweep and the stream test at what the chip idles at
     s.agc = _gain_db < 0;
     if (!s.agc)
       s.gain_db = _gain_db < kGainAuto ? _gain_db
                   : kind == Kind::Hdz ? _agc.gain()
-                  : _mode == Mode::Watch ? std::min(_again.picked_db(), _gain_max > 0 ? _gain_max : 99.0)
-                                           : AnalogGain::kScan;
+                  : _mode == Mode::Watch ? std::min(_again.db(), _gain_max > 0 ? _gain_max : 99.0) : kGainScan;
     _gain_now = s.agc ? -1 : s.gain_db;
   }
   KP_LOGD("radio: tune %.0f MHz at %.0f MS/s (%s)", hz / 1e6, wsdr::Receiver::rate_of(rate_sel) / 1e6,
@@ -754,7 +769,8 @@ std::string Radio::status_json() {
       << ",\"name\":" << jstr(ch ? ch->name : "") << ",\"locked\":" << (w.locked ? "true" : "false")
       << ",\"fps\":" << w.fps << ",\"bars\":" << w.bars << ",\"antennas\":" << _ants.load()
       << ",\"latency_ms\":" << w.latency_ms << ",\"load\":" << w.load
-      << ",\"dropped\":" << drops() - _dropped_at_watch << ",\"usb\":\"" << usb << "\"}";
+      << ",\"dropped\":" << drops() - _dropped_at_watch << ",\"usb\":\"" << usb << "\""
+      << ",\"picture\":\"" << (w.poor ? "poor" : "ok") << "\"}";
   }
   // each system's own detail ("video" and what its pipeline measures), of the system watched last
 #if KP_HDZ

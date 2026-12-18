@@ -130,6 +130,7 @@ private:
       if (fb.on()) {
         shown = fb.draw(px.data(), w, h, y0, y1);
         if (!shown) _front_on = false;
+        if (fb.swaps_lost()) _front_on = fb.up(win);  // a fresh surface, the compositor taking its buffer at every refresh
       } else {
         if (geom_w != w || geom_h != h) {
           ANativeWindow_setBuffersGeometry(win, w, h, WINDOW_FORMAT_RGBX_8888);

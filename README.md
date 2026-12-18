@@ -149,9 +149,9 @@ How it works, how to build it, and the measurements behind it are in [docs/DEVEL
 - **[Kepyur](https://github.com/gilankpam/kepyur)** by gilankpam: the project Open58 is forked from.
 - **[fpvDROID](https://github.com/Auburn/fpvDROID)** by Auburn, another fork of Kepyur. Much of the receiver is theirs:
   - **The analog Auto gain**: starts at 30 dB on a weak signal, goes up at once when it fades and down 15 dB after a
-    second at the receiver's ceiling. Ported from their
-    [pull request #95](https://github.com/Auburn/fpvDROID/pull/95) (`native/radio/analog_gain.h`), together with
-    its test traces (`native/tests/gain_tests.cpp`).
+    second at the receiver's ceiling. Their
+    [pull request #95](https://github.com/Auburn/fpvDROID/pull/95) and its follow-up #96
+    (`native/radio/analog_gain.h`, `docs/analog-gain.md`), as upstream Kepyur took them.
   - The analog decoder's weak-signal work and comb filter, the repair of the adapter's blind spot, and the choice
     of antenna on a weak signal.
   - The HDZero decoder as it is now: its modes, the whole last row and the VTX's picture shape.

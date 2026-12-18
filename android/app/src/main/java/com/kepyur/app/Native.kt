@@ -33,7 +33,7 @@ object Native {
     /** The standard 5.8 GHz channels as JSON, [{"name":"R1","mhz":5658}, ...]: for tuning to one by name. */
     @JvmStatic external fun channels(): String
     @JvmStatic external fun streamTest(rateSel: Int, seconds: Double)
-    /** Debug, analog: the rate watch uses (2 = 20 MS/s, 1 = 40 MS/s), from the next watch on. */
+    /** Analog: the rate watch uses (2 = 20 MS/s, 1 = 40 MS/s with the chip tuned beside the channel), from the next watch on. */
     @JvmStatic external fun setWatchRate(rateSel: Int)
     /** Gain from the next tune on: 999 = each system's own way (the default: analog a fixed gain that goes down while clipped, HDZero following
      *  the signal); 0..49 = fixed, dB; < 0 = the chip's AGC for both. */

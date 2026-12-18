@@ -2,18 +2,43 @@
 
 ## Unreleased
 
+## v0.0.3 — 2026-12-15
+
+- **wifi-sdr on upstream main of 2026-12-15** (a79f701): the adapter frees a USB 3 stall itself once one has
+  been seen (an RX-DMA pulse from its onboard program), no USB 3 link sleep, and a bank judged late per data
+  packet. Run on a Quest 3S: analog R4 and HDZero R2, 6 minutes together, one stall restart (before the pulse was
+  armed); too short to call the Quest's stalls fixed.
+
 Not yet run on a phone, a Quest or an adapter:
 
 - **Auto system: analog or HDZero, whichever is on the channel.** A watch that shows no picture for 4 s tries
   the same channel as the other system, and stays with the one that shows a picture: on R1, power up an analog
   VTX or an HDZero one and its picture comes up either way. On by default (`autokind 0` turns it off).
 - **HDZero: fewer boxes on channels off the 5 MHz grid** (R1, R3-R6, R8, L1-L4, L6-L8). The adapter's DC offset
-  is now taken out with one antenna too, and **Hide broken blocks** (Settings, on by default) keeps the frame
-  before, or a blend of the neighbours, where a block next to the adapter's centre decoded wrong. See
+  is now taken out with one antenna too, and **Hide broken blocks** (Settings, on by default) keeps the picture
+  before where a block was received badly (fpvDROID's block hiding, by each carrier's doubts; it was this fork's
+  own hiding next to the adapter's centre until the merge of upstream's fixes). See
   [docs/HDZERO-OFF-GRID-CHANNELS.md](docs/HDZERO-OFF-GRID-CHANNELS.md).
 - **Analog: Smooth lines** (Settings, on by default): the lines between each field's lines are filled in along
   edges instead of each line drawn twice.
 - **Windows host: Combine, the colour filter and Smooth lines are on by default**, as in fpvDROID.
+- **Quest: the latency figure read about 2.6 ms too high** at 120 Hz. It counted how long the headset takes to
+  show one of the app's own frames; the picture does not go that way, and the headset takes it later (measured on
+  a Quest 3S: 11.5 ms from its take to the panel lit, not 14.1). The picture is no sooner, only the figure is right.
+- **More from fpvDROID (2026-12-15)**, each change under its author's name:
+  - **Analog: a weak signal gets 30 dB of gain** (was 15): about 6 dB less receiver noise, snow turned into a
+    colour picture on fpvDROID's measurements. A strong one steps down after a second at the receiver's ceiling,
+    and the gain is back up at once when the signal collapses (a quad behind a wall).
+  - **Analog: a weak VTX a few MHz off the channel is acquired** and no longer drawn shifted to the left; no
+    coloured snow on a weak, filtered signal.
+  - **HDZero: more picture in a fade**: headers found in fades, a sample gap costs a frame instead of half a
+    second, 540p60 without its grid of wrong blocks, blocks received badly keep the picture before for a frame or
+    two instead of flashing, one antenna takes the adapter's offset out (a channel such as R2 that locked badly on
+    one antenna now does).
+  - **HDZero: less CPU** (the resampler in 16-bit floats on phones, a faster block decoder on arm64), and the front
+    end leaves the fastest core while a warm phone caps its clock.
+  - **HDZero Auto gain stops at 36 dB** and reads only samples taken at the gain in use.
+  - **Phone, Low latency: a picture that froze until a tap** on some phones (a Pixel 10 Pro XL) is fixed.
 - **Analog: about 2 dB more reach at the default rate.** The adapter's receive filter was 40 MHz wide where it
   was meant to be 20, so noise and neighbours from beside the channel folded into the picture. Found and
   measured by [fpvDROID](https://github.com/Auburn/fpvDROID); fixed in wifi-sdr. It needs a fixed gain, so:

@@ -1,8 +1,9 @@
-// A test program's cases by name (kp_gain_tests), so that one can be run by itself:
+// A test program's cases by name (kp_hdz_tests, kp_weak_signal_tests), so that one can be run by itself, and ctest
+// can run them side by side, a process each (native/CMakeLists.txt, kp_case_tests):
 //   PROGRAM            every case, in the table's order
 //   PROGRAM NAME...    those cases alone
 //   PROGRAM --list     the cases' names, a line each
-// The table is the program's own, its KP_CASE(function) lines, and the only list.
+// The table is the program's own, its KP_CASE(function) lines, and the only list: ctest asks for it (--list).
 #pragma once
 
 #include <cstdio>

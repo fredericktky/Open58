@@ -47,7 +47,7 @@
     </div>
   </div>
   {#if running && app.video}
-    <EdgeStripes left={app.video.left} right={app.video.right} pulse={app.video.pulse} />
+    <EdgeStripes tone={app.video.edge} pulse={app.video.pulse} />
   {/if}
   {#if showReadout}
     <Readout video={app.video} {placement} bind:height={readoutH} />

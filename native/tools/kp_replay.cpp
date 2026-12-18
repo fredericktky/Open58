@@ -234,7 +234,7 @@ int main(int argc, char **argv) {
     seek(static_cast<long>(start * fs) * 4);
     std::fprintf(stderr, "adding noise: sd %.1f per component (input power %.1f)\n", noise_sd, p);
   }
-  Combiner combiner(skew >= 0 ? skew : Combiner::skew_for(fs_dec), select, fs_dec);
+  Combiner combiner(skew >= 0 ? skew : Combiner::skew_for(fs_dec), select, fs_dec, offset);
   DcRestore dc(fs), dc_b(fs);
   const bool both = fb && !only_b;
   std::vector<float> dbuf;

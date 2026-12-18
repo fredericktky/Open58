@@ -18,7 +18,7 @@
 //   hide 0|1                   HDZero block hiding (on by default; off-grid channels only), at once
 //   smooth 0|1                 analog Smooth lines (interpolated in place of doubled lines), at once
 //   autokind 0|1               auto system (on by default): no picture, the channel as the other system
-//   watchrate 1|2              analog watch at 40 / 20 MS/s (?debug)
+//   watchrate 1|2              analog watch at 40 / 20 MS/s, from the next watch (Settings' Analog at 40 MS/s)
 //   test RATE_SEL SECS         stream test (?debug)
 // Events: "status" every 250 ms; "osd" (HDZero, cols, rows, cells) whenever the watched VTX's screen changes.
 #include <emscripten.h>

@@ -64,6 +64,17 @@ double hdz_channel_near(double hz) {
   return hz;
 }
 
+double analog_centre(double hz, double fs) {
+  const double c0 = std::round(hz / 5e6) * 5e6;
+  if (fs < 40e6) return c0;
+  double best = c0, err = 1e18;
+  for (int k = -3; k <= 3; k++) {
+    const double c = c0 + k * 5e6, e = std::fabs(std::fabs(hz - c) - kBeside40);
+    if (e < err) err = e, best = c;
+  }
+  return best;
+}
+
 void FaultWindow::add(int64_t now_ms) {
   t_.push_back(now_ms);
   while (t_.size() > 3) t_.pop_front();
@@ -74,15 +85,9 @@ bool FaultWindow::unstable(int64_t now_ms) const {
 }
 
 double GainControl::update(double rms) {
-  if (skip_) {
-    skip_ = false;
-    return gain_;
-  }
   if (rms >= kLow && rms <= kHigh) return gain_;
   const double want = 20 * std::log10(kTarget / std::max(rms, 1e-3));
-  const double g = std::clamp(gain_ + std::round(std::clamp(want, -kDown, kUp)), 0.0, max_);
-  skip_ = g != gain_;
-  return gain_ = g;
+  return gain_ = std::clamp(gain_ + std::round(std::clamp(want, -kDown, kUp)), 0.0, max_);
 }
 
 int snr_bars(float snr_db) { return snr_db >= 35 ? 4 : snr_db >= 25 ? 3 : snr_db >= 15 ? 2 : 1; }

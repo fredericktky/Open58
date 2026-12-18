@@ -18,8 +18,6 @@ int main(int argc, char **argv) {
   if (!f || (argc > 4 && !fb)) return 1;
   std::vector<int16_t> bank(2 * B), bank_b(2 * B);
   hdz::Resampler rs(off), rs_b(off);
-  rs.remove_dc();  // as the radio (watch_hdz.cpp)
-  if (fb) rs_b.remove_dc();
   hdz::AntennaPrep prep;
   hdz::FrontEnd fe(off, 8, fb ? 2 : 1);
   struct Block {

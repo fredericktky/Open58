@@ -14,6 +14,7 @@
 //                                           time (default 1: antenna A)
 //   ... --stop-after S                      end the scan after S seconds (watch what it found, else idle)
 //   ... --retune S MHZ                      after S seconds, watch MHZ instead (the same kind)
+//   ... --rate 40|20                        an analog watch's sample rate, MS/s (default 20)
 //   ... --gain DB|auto                      fixed gain, or each system's own way (the default)
 //   ... --record SECONDS PREFIX             save the first SECONDS of the watch as PREFIX.cs16 + .json (two
 //                                           antennas: + PREFIX-b.cs16), then stop
@@ -120,7 +121,7 @@ int main(int argc, char **argv) {
   Kind kind = Kind::Analog;
   const auto is_hdz = [](const std::string &v) { return v == "hdz" || v == "hdzero"; };
   std::string rec_prefix;
-  int rate = 1;
+  int rate = 1, watch_rate = 2;
   Diversity diversity = Diversity::One;
   bool frames = false, strips = false, undc = true, hide = true;
   int strip_rows = 0;
@@ -158,6 +159,7 @@ int main(int argc, char **argv) {
     else if (k == "--gain" && i + 1 < argc) gain = std::string(argv[++i]) == "auto" ? Radio::kGainAuto : std::atof(argv[i]);
     else if (k == "--watch" && i + 1 < argc) { mode = "watch"; mhz = std::atof(argv[++i]); }
     else if (k == "--test" && i + 2 < argc) { mode = "test"; rate = std::atoi(argv[++i]); secs = std::atof(argv[++i]); }
+    else if (k == "--rate" && i + 1 < argc) watch_rate = std::atoi(argv[++i]) == 40 ? 1 : 2;
     else if (k == "--stop-after" && i + 1 < argc) stop_after = std::atof(argv[++i]);
     else if (k == "--retune" && i + 2 < argc) { retune_s = std::atof(argv[++i]); retune_mhz = std::atof(argv[++i]); }
     else if (k == "--frames") frames = true;
@@ -233,6 +235,7 @@ int main(int argc, char **argv) {
   }
   radio.set_diversity(diversity);
   radio.set_gain(gain);
+  radio.set_watch_rate(watch_rate);
   radio.set_strips(strips);
   radio.set_hide_blocks(hide);
   radio.set_blind_spot_repair(undc);

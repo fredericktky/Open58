@@ -11,6 +11,7 @@ export function parseStatus(json) {
   const watch = w ? {
     kind: kindOf(w.kind), mhz: num(w.mhz), name: w.name ?? '', locked: w.locked === true, fps: num(w.fps),
     bars: num(w.bars), antennas: num(w.antennas, 1), latencyMs: num(w.latency_ms), dropped: num(w.dropped), usb: w.usb ?? 'ok',
+    poor: w.picture === 'poor', // the decoder calls the picture hard to fly on; missing (an older radio): no
   } : null;
   // the status packet's byte: bit 7 = the VTX has a sensor, bit 6 = heat protect, bits 3..0 = level 0..8 (hdzero-vtx)
   const t = num(o.link?.vtx_temp);

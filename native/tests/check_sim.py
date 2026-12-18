@@ -76,7 +76,7 @@ def hdzero(sim):
     # what the UI reads without knowing the system, and the latency behind it
     w, lat = st['watch'], st['latency']
     check(w['kind'] == 'hdzero' and w['name'] == 'R1' and w['locked'] and w['fps'] >= 50 and 1 <= w['bars'] <= 4
-          and w['usb'] == 'ok' and w['dropped'] == 0 and 0 < w['load'] < 1,
+          and w['usb'] == 'ok' and w['dropped'] == 0 and 0 < w['load'] < 1 and w.get('picture') == 'ok',
           'watch block: %s' % json.dumps(w), st)
     stages = sum(v for k, v in lat.items() if k != 'total')
     # frame: half the 409 symbols a frame's picture takes (the 17 before them are its header) and the equalizer's 15
@@ -185,7 +185,9 @@ def hdzero(sim):
         check(len(st.get('ant_snr_db', [])) == 2 and st['ant_snr_db'][1] > st['ant_snr_db'][0] and st.get('resample_b') == 0,
               'best: signal %s dB, B the stronger, B\'s resampler idle' % st.get('ant_snr_db'), st)
         st, _, _ = run(sim, two + '.cs16', ['--watch', '5695', '--kind', 'hdz', '--antennas', '1'], 8, KP_SIM_CENTRE='5695e6')
-        check(st.get('antennas') == 1 and st['video']['frames'] < 60,
+        # (antenna A alone: since fpvDROID d3dee77 the adapter's offset, which sat in R2's empty centre, is taken out
+        # with one antenna too, and A alone decodes this take; it got under 60 frames before)
+        check(st.get('antennas') == 1 and st['video']['frames'] >= 300,
               'the same with one antenna: %d frames' % st['video']['frames'], st)
         check(len(st.get('ant_snr_db', [])) == 1, 'one antenna: signal %s dB' % st.get('ant_snr_db'), st)
     else:
@@ -210,7 +212,8 @@ def analog(sim):
           '%s analog scan lists R4 only (%s)' % (name, p and p[0]['std']), st)
     w, v = st.get('watch', {}), st['video']
     check(st['mode'] == 'watch' and st['watch_kind'] == 'analog' and v['locked'] and v['fps'] >= 45
-          and w.get('kind') == 'analog' and w.get('locked') and 1 <= w.get('bars', 0) <= 4 and w.get('latency_ms', 0) > 5,
+          and w.get('kind') == 'analog' and w.get('locked') and 1 <= w.get('bars', 0) <= 4 and w.get('latency_ms', 0) > 5
+          and w.get('picture') == 'ok',
           'and watches it: locked, %.0f fps, watch block %s' % (v['fps'], json.dumps(w)), st)
     st, _, _ = run(sim, '', ['--scan', 'hdz'], 6, **env)
     check(st['pilots'] == [] and st['mode'] == 'idle', '%s HDZero scan: an analog carrier is not HDZero' % name, st)
@@ -232,7 +235,7 @@ def analog(sim):
     before = [s for s in LINES if s.get('watch', {}).get('mhz') != 5880]
     after = [s for s in LINES if s.get('watch', {}).get('mhz') == 5880]
     check(before and before[-1]['watch']['locked'] and after and not after[0]['watch']['locked']
-          and not after[0]['video']['locked'] and after[0]['watch']['fps'] == 0,
+          and not after[0]['video']['locked'] and after[0]['watch']['fps'] == 0 and after[0]['watch'].get('picture') == 'ok',
           'retune from R4 to 5880 MHz: locked before, first status after not locked', after[0] if after else st)
 
 

@@ -1,6 +1,7 @@
 #include "analog_gain.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace kp {
 
@@ -8,35 +9,12 @@ namespace {
 const float kGrown = static_cast<float>(std::pow(10.0, AnalogGain::kRung / 20));  // a rung, as a size ratio
 }
 
-void AnalogGain::watch_started(double hz) {
-  if (std::fabs(hz - _hz) <= kSameCarrierHz) {
-    changed();  // the rung stays; the reading starts over with the new stream
-    return;
-  }
-  _c = Carrier();
-  _hz = hz;
-}
-
-void AnalogGain::stream_is(double fs, double shift_hz) {
-  const bool held = fs >= kHoldFs && std::fabs(shift_hz) >= kHoldHz;
-  if (held == _held) return;
-  _held = held;
-  changed();
-}
-
-AnalogGain::Setting AnalogGain::for_tune(bool watching) {
-  const double hand = _hand_db.load();
-  Setting s;
-  s.chip = hand < 0 && !_enabled.load();
-  s.db = hand >= 0 ? hand : watching ? picked_db() : kScan;
-  _asked_db = s.db;
-  return s;
-}
+// ------------------------------------------------------------------------------------------------ LevelReading
 
 // (A sample's power is made in a statement of its own and added in the next. Written into the sum's own statement, a
 // phone's compiler makes one fused multiply-add of the two or keeps them apart as it happens to lay the loop out, and
 // a reading's last bits went by how many samples a call was given.)
-void AnalogGain::look(const std::complex<float> *iq, size_t n, Looked &to, size_t stride) {
+void LevelReading::look(const std::complex<float> *iq, size_t n, Looked &to, size_t stride) {
   float s1r = to.s1r, s1i = to.s1i, s2 = to.s2;
   size_t looked = to.n;
   for (size_t i = 0; i < n; i += stride, looked++) {
@@ -49,105 +27,110 @@ void AnalogGain::look(const std::complex<float> *iq, size_t n, Looked &to, size_
   to = {s1r, s1i, s2, looked};
 }
 
-// A bank's sums into the reading and the glance under way, less the DC line of the reading before: over the samples
-// looked at, |x - dc|^2 adds up to the sum of |x|^2, less 2 (dc_r sum of I + dc_i sum of Q), plus n |dc|^2.
-void AnalogGain::Path::add(const Looked &l) {
-  const double dr = dc_r, di = dc_i;
-  const double q2 =
-      std::max(0.0, l.s2 - 2 * (dr * l.s1r + di * l.s1i) + static_cast<double>(l.n) * (dr * dr + di * di));
-  s1r += l.s1r;
-  s1i += l.s1i;
-  s2 += q2;
-  n += l.n;
-  g2 += q2;
-  gn += l.n;
+// A bank's sums into each path's reading and glance, less the DC line of the reading before: over the samples looked
+// at, |x - dc|^2 adds up to the sum of |x|^2, less 2 (dc_r sum of I + dc_i sum of Q), plus n |dc|^2.
+void LevelReading::add(const Looked &a, const Looked *b, int64_t t_ms) {
+  if (_t0 < 0) _t0 = _g0 = t_ms;
+  for (int k = 0; k < (b ? 2 : 1); k++) {
+    const Looked &l = k ? *b : a;
+    Path &p = _path[k];
+    const double dr = p.dc_r, di = p.dc_i;
+    const double q2 =
+        std::max(0.0, l.s2 - 2 * (dr * l.s1r + di * l.s1i) + static_cast<double>(l.n) * (dr * dr + di * di));
+    p.s1r += l.s1r;
+    p.s1i += l.s1i;
+    p.read.s2 += q2;
+    p.read.n += l.n;
+    p.glanced.s2 += q2;
+    p.glanced.n += l.n;
+  }
 }
 
-bool AnalogGain::watch(const Looked &a, const Looked *b, double at_db, int64_t t_ms) {
-  Carrier &c = _c;
-  // held: kTop at once, from whatever rung the carrier had
-  if (_held && ours() && c.db != kTop) {
-    c.db = kTop;
-    c.down_wait = kDownMs, c.down_ms = -1;
-    changed();
+float LevelReading::stronger(Window Path::*w) const {
+  float size = 0;
+  for (const Path &p : _path)
+    if ((p.*w).n) size = std::max(size, static_cast<float>(std::sqrt((p.*w).s2 / static_cast<double>((p.*w).n))));
+  return size;
+}
+
+std::optional<float> LevelReading::glance(int64_t t_ms) {
+  if (t_ms - _g0 < kGlanceMs) return std::nullopt;
+  const float size = stronger(&Path::glanced);
+  for (Path &p : _path) p.glanced = {};
+  _g0 = t_ms;
+  return size;
+}
+
+std::optional<LevelReading::Reading> LevelReading::reading(int64_t t_ms) {
+  if (t_ms - _t0 < kWindowMs) return std::nullopt;
+  const Reading r{stronger(&Path::read), t_ms - _t0};
+  for (Path &p : _path) {
+    if (p.read.n) {
+      p.dc_r = static_cast<float>(p.s1r / static_cast<double>(p.read.n));
+      p.dc_i = static_cast<float>(p.s1i / static_cast<double>(p.read.n));
+    }
+    p.s1r = p.s1i = 0, p.read = {};
+  }
+  _t0 = t_ms;
+  return r;
+}
+
+void LevelReading::restart() {
+  for (Path &p : _path) p.s1r = p.s1i = 0, p.read = {}, p.glanced = {};
+  _t0 = _g0 = -1;
+}
+
+// ------------------------------------------------------------------------------------------------ AnalogGain
+
+bool AnalogGain::wants_up(float size, float scale, int &run) {
+  run = size <= kUp * scale ? run + 1 : 0;
+  return size <= kDeep * scale || run >= kUpReadings;
+}
+
+bool AnalogGain::glanced(float size, int64_t t_ms) {
+  if (_db >= kTop || size > kDeep) return false;
+  step_up(size, t_ms);
+  return true;
+}
+
+bool AnalogGain::read(float size, int64_t len, int64_t t_ms) {
+  // up: at once for a collapse, after kUpReadings readings in a row for a stream that the rung above has room for
+  if (wants_up(size, 1, _low_n) && _db < kTop) {
+    step_up(size, t_ms);
     return true;
   }
-  // while the gain is the app's, only banks the chip took at its pick
-  if (ours() && !(at_db >= 0 && std::fabs(at_db - c.db) < kStampDb)) return false;
-  if (c.t0 < 0) c.t0 = c.g0 = t_ms;
-  c.path[0].add(a);
-  if (b) c.path[1].add(*b);
-  // The glance: a collapse of the stream answered without waiting for the reading to end.
-  if (t_ms - c.g0 >= kGlanceMs) {
-    float glance = 0;
-    for (Path &p : c.path) {
-      if (p.gn) glance = std::max(glance, static_cast<float>(std::sqrt(p.g2 / static_cast<double>(p.gn))));
-      p.g2 = 0, p.gn = 0;
-    }
-    c.g0 = t_ms;
-    if (ours() && c.db < kTop && glance <= kDeep) {
-      c.size = glance;
-      return step_up(t_ms);
-    }
-  }
-  if (t_ms - c.t0 < kWindowMs) return false;
-  const int64_t len = t_ms - c.t0;
-  // The reading: each path's size less its DC line; the stronger path's is the stream's.
-  c.size = 0;
-  for (Path &p : c.path) {
-    if (!p.n) continue;
-    c.size = std::max(c.size, static_cast<float>(std::sqrt(p.s2 / static_cast<double>(p.n))));
-    p.dc_r = static_cast<float>(p.s1r / static_cast<double>(p.n));
-    p.dc_i = static_cast<float>(p.s1i / static_cast<double>(p.n));
-  }
-  next_window(t_ms);
-  if (!ours() || _held) {  // by hand, the chip's own, or held at kTop: read, never moved
-    c.low_n = c.dip_n = 0;
-    c.over_ms = 0;
-    return false;
-  }
-  // up: at once for a collapse, after kUpReadings readings in a row for a stream that the rung above has room for
-  c.low_n = c.size <= kUp ? c.low_n + 1 : 0;
-  if (c.db < kTop && (c.size <= kDeep || c.low_n >= kUpReadings)) return step_up(t_ms);
-  // down: at the ceiling for c.down_wait, readings under it taking back kLeak times their time; a dip that the rung
+  // down: at the ceiling for _down_wait, readings under it taking back kLeak times their time; a dip that the rung
   // below would answer with a step up starts the wait again
-  if (c.down_ms >= 0 && t_ms - c.down_ms >= kBounceMs) c.down_wait = kDownMs, c.down_ms = -1;
-  c.dip_n = c.size <= kUp * kGrown ? c.dip_n + 1 : 0;
-  if (c.size >= kDown) c.over_ms += len;
-  else c.over_ms = std::max<int64_t>(0, c.over_ms - kLeak * len);
-  if (c.dip_n >= kUpReadings || c.size <= kDeep * kGrown) c.over_ms = 0;
-  if (c.db <= kLow || c.over_ms < c.down_wait) return false;
-  c.db -= kRung;
-  c.down_ms = t_ms;
-  changed();
+  if (_down_ms >= 0 && t_ms - _down_ms >= kBounceMs) _down_wait = kDownMs, _down_ms = -1;
+  const bool dip = wants_up(size, kGrown, _dip_n);
+  if (size >= kDown) _over_ms += len;
+  else _over_ms = std::max<int64_t>(0, _over_ms - kLeak * len);
+  if (dip) _over_ms = 0;
+  if (_db <= kLow || _over_ms < _down_wait) return false;
+  _db -= kRung;
+  _down_ms = t_ms;
   return true;
 }
 
-// Up from the reading (or glance) in c.size: one rung, or two from kLow when even kTop would have room. A step up that
+// Up from a reading (or glance) of `size`: one rung, or two from kLow when even kTop would have room. A step up that
 // undoes a step down within kBounceMs doubles the wait before the next step down.
-bool AnalogGain::step_up(int64_t t_ms) {
-  Carrier &c = _c;
-  if (c.down_ms >= 0 && t_ms - c.down_ms < kBounceMs) c.down_wait = std::min(2 * c.down_wait, kDownMaxMs);
-  c.down_ms = -1;
-  c.db += kRung;
-  if (c.db < kTop && c.size * kGrown <= kUp) c.db += kRung;
-  changed();
+void AnalogGain::step_up(float size, int64_t t_ms) {
+  if (_down_ms >= 0 && t_ms - _down_ms < kBounceMs) _down_wait = std::min(2 * _down_wait, kDownMaxMs);
+  _down_ms = -1;
+  _db += kRung;
+  if (_db < kTop && size * kGrown <= kUp) _db += kRung;
+}
+
+bool AnalogGain::to_top() {
+  if (_db == kTop) return false;
+  _db = kTop;
+  _down_wait = kDownMs, _down_ms = -1;
   return true;
 }
 
-// The next reading begins with the samples after t_ms (< 0: with the next ones read).
-void AnalogGain::next_window(int64_t t_ms) {
-  for (Path &p : _c.path) p.restart();
-  _c.t0 = t_ms;
-}
-
-// The pick has changed, or the stream is a new one: what was read goes.
-void AnalogGain::changed() {
-  _c.low_n = _c.dip_n = 0;
-  _c.over_ms = 0;
-  next_window(-1);
-  for (Path &p : _c.path) p.g2 = 0, p.gn = 0;
-  _c.g0 = -1;
+void AnalogGain::forget() {
+  _low_n = _dip_n = 0;
+  _over_ms = 0;
 }
 
 }  // namespace kp

@@ -3,8 +3,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <vector>
 
+#include "blocks.h"
 #include "frontend.h"
 #include "mode.h"
 
@@ -17,6 +19,8 @@ struct DecoderOptions {  // outside Decoder: GCC rejects `= {}` of a nested stru
   int avg_cycles = 8;          // scattered-pilot cycles the channel estimate averages
   int antennas = 1;            // 2: push takes the second antenna's samples too (FrontEnd)
   Band band = Band::Wide;      // the band (FrontEnd): the narrow is 540p60's
+  float hide = 0;              // blocks received badly are shown as they were before (blocks.h Hide: its limit); 0: none
+  float hide_colour = kHideColour;  // ... and a colour block by itself (Hide::colour)
 };
 
 class Decoder {
@@ -30,12 +34,16 @@ class Decoder {
   void push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b = nullptr);
   Status status() const { return fe_.status(); }
   const Osd &osd() const { return fe_.osd(); }  // the data link's state (same thread as push)
-  void set_hide_blocks(bool on) { fe_.set_hide_blocks(on); }  // FrontEnd::set_hide_blocks (same thread as push)
   Profile profile() const;  // seconds per stage so far
+  // The last frame's 8 x 8 halves past the hide's limit, over all of them (HideState::damaged_share); 0 without a Hide.
+  float damaged() const { return hidden_ && last_mode_ ? hidden_->damaged_share(*last_mode_) : 0.f; }
 
  private:
   FrontEnd fe_;
   std::vector<uint8_t> rgbx_;
+  std::optional<HideState> hidden_;  // Options::hide (none: 0): blocks.h Hide's memory, of the picture in rgbx_
+  float hide_, hide_colour_;
+  const Mode *last_mode_ = nullptr;
   const FrameFn *on_frame_ = nullptr;
   FrontEnd::FrameFn on_cells_;
   Profile prof_;  // blocks and colour

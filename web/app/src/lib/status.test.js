@@ -17,6 +17,14 @@ test('parse_watching_analog_two_antennas', () => {
   expect(s.pilots.length).toBe(1); expect(s.pilots[0].kind).toBe(ANALOG); expect(s.pilots[0].ageS).toBe(2);
 });
 
+test('picture_poor_parsed', () => {
+  expect(parseStatus('{"mode":"watch","watch":{"kind":"analog","locked":true,"picture":"poor"},"pilots":[]}').watch.poor).toBe(true);
+});
+
+test('picture_missing_reads_ok', () => {
+  expect(parseStatus('{"mode":"watch","watch":{"kind":"analog","locked":true},"pilots":[]}').watch.poor).toBe(false);
+});
+
 test('parse_hdzero_frame_age', () => {
   const s = parseStatus('{"mode":"watch","watch":{"kind":"hdzero","mhz":5658,"name":"R1"},"video":{"frame_age_ms":180},"pilots":[]}');
   expect(s.frameAgeMs).toBe(180); expect(s.watch.kind).toBe(HDZERO);

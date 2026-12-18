@@ -18,6 +18,14 @@ class StatusTest {
         assertEquals(1, s.pilots.size); assertEquals(Native.ANALOG, s.pilots[0].kind); assertEquals(2L, s.pilots[0].ageS)
     }
 
+    @Test fun picture_poor_parsed() {
+        assertTrue(parseStatus("""{"mode":"watch","watch":{"kind":"analog","locked":true,"picture":"poor"},"pilots":[]}""").watch!!.poor)
+    }
+
+    @Test fun picture_missing_reads_ok() {
+        assertFalse(parseStatus("""{"mode":"watch","watch":{"kind":"analog","locked":true},"pilots":[]}""").watch!!.poor)
+    }
+
     @Test fun parse_hdzero_frame_age() {
         val s = parseStatus("""{"mode":"watch","watch":{"kind":"hdzero","mhz":5658,"name":"R1"},"video":{"frame_age_ms":180},"pilots":[]}""")
         assertEquals(180L, s.frameAgeMs); assertEquals(Native.HDZERO, s.watch!!.kind)

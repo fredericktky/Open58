@@ -47,14 +47,14 @@ void blocks_garbage() {
   for (int n = 0; n < 100000; n++) {
     for (auto &b : l) b = rng() & 1;
     for (auto &b : c) b = rng() & 1;
-    hdz::luma_coefficients(l, out);
-    hdz::chroma_coefficients(c, out);
+    hdz::luma_coefficients(l, out, hdz::k720p60.unit);
+    hdz::chroma_coefficients(c, out, hdz::k720p60.unit);
   }
   for (auto &b : l) b = 1;
   for (auto &b : c) b = 1;
-  hdz::luma_coefficients(l, out);
+  hdz::luma_coefficients(l, out, hdz::k720p60.unit);
   assert(out[0] == -63 * hdz::DC_STEP * 8);  // code 63 = (6, 8): brightness 6 ones, negative
-  hdz::chroma_coefficients(c, out);
+  hdz::chroma_coefficients(c, out, hdz::k720p60.unit);
 }
 
 // Review Focus 3: a random stream, an empty one and a short one decode without reading out of bounds.
@@ -86,9 +86,8 @@ std::vector<int16_t> tone(double hz, size_t pairs) {
   return iq;
 }
 
-std::vector<cf> resample(const std::vector<int16_t> &iq, size_t chunk, bool dc = false) {
+std::vector<cf> resample(const std::vector<int16_t> &iq, size_t chunk) {
   hdz::Resampler r(OFFSET);
-  if (dc) r.remove_dc();
   const size_t pairs = iq.size() / 2;
   std::vector<cf> out(pairs * 27 / 40 + 2 + pairs / chunk * 2);
   size_t n = 0;
@@ -141,19 +140,18 @@ void resampler() {
     assert(part.size() == whole.size());
     for (size_t n = 0; n < whole.size(); n++) assert(std::abs(part[n] - whole[n]) <= 1e-6f);
   }
-  // remove_dc: antenna B's offset (file units, 2026-11-24) under the tone is gone once blocks have been seen, the
-  // tone is left as it was, and chunking changes nothing
+  // the adapter's offset: antenna B's (file units, 2026-11-24) under the tone is gone once blocks have been seen (the
+  // resampler always takes it out), the tone is left as it was, and chunking changes nothing
   auto off = iq;
   for (size_t i = 0; i < off.size(); i += 2) off[i] = int16_t(off[i] - 269), off[i + 1] = int16_t(off[i + 1] - 204);
-  const auto clean = resample(off, off.size(), true);
+  const auto clean = resample(off, off.size());
   assert(clean.size() == whole.size());
-  float worst = 0, left = 0;
-  const auto with = resample(off, off.size());
-  for (size_t n = 65536; n < whole.size(); n++) worst = std::max(worst, std::abs(clean[n] - whole[n])), left = std::max(left, std::abs(with[n] - whole[n]));
-  std::printf("resampler: offset of %.4f left in the output, with remove_dc %.5f\n", left, worst);
-  assert(left > 0.009f && worst < 0.0005f);
+  float worst = 0;
+  for (size_t n = 65536; n < whole.size(); n++) worst = std::max(worst, std::abs(clean[n] - whole[n]));
+  std::printf("resampler: offset of 269/204 left in the output as %.5f\n", worst);
+  assert(worst < 0.0005f);
   for (size_t chunk : {size_t(1), size_t(1000), size_t(65536)}) {
-    const auto part = resample(off, chunk, true);
+    const auto part = resample(off, chunk);
     assert(part.size() == clean.size());
     for (size_t n = 0; n < clean.size(); n++) assert(std::abs(part[n] - clean[n]) <= 1e-6f);
   }
@@ -227,7 +225,6 @@ void push_resampled(const char *rec) {
   const hdz::FrontEnd::FrameFn to_b = [&](const uint8_t *c, size_t n, const hdz::Mode &, int, int) { b.emplace_back(c, c + n); };
   for (size_t at = 0; at < PAIRS; at += CHUNK) fa.push(&iq[2 * at], std::min(CHUNK, PAIRS - at), to_a);
   hdz::Resampler rs(OFFSET);
-  rs.remove_dc();  // as push's own (FrontEnd)
   std::vector<cf> y(CHUNK * 27 / 40 + 2);
   for (size_t at = 0; at < PAIRS; at += CHUNK) {
     const size_t n = rs.process(&iq[2 * at], std::min(CHUNK, PAIRS - at), y.data());
@@ -240,7 +237,6 @@ void push_resampled(const char *rec) {
   hdz::FrontEnd fc(OFFSET);
   const hdz::FrontEnd::FrameFn to_c = [&](const uint8_t *p, size_t n, const hdz::Mode &, int, int) { c.emplace_back(p, p + n); };
   hdz::Resampler rc(OFFSET);
-  rc.remove_dc();  // as push's own (FrontEnd)
   std::vector<hdz::EqIn> syms;
   std::vector<std::vector<hdz::EqIn>> spare;
   size_t n_syms = 0;
