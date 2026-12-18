@@ -1,14 +1,16 @@
 # Open58
 
-**Watch FPV video on your phone, Meta Quest or Windows PC, analog and HDZero, with a USB Wi-Fi adapter.**
+**Watch FPV video on your phone, Windows PC or Meta Quest, analog and HDZero, with a USB Wi-Fi adapter.**
 
-Open58 is a fork of [Kepyur](https://github.com/gilankpam/kepyur) by gilankpam. It adds a native Windows app that
-watches up to four adapters at once (see [Windows app](#windows-app)). The Android and Quest apps
-and the web version are built from this fork (see [Get it](#get-it) and [Web version](#web-version)).
+Open58 is a fork of [Kepyur](https://github.com/gilankpam/kepyur) by gilankpam. Its main addition is a **native
+Windows app** that drives the adapter directly, without the browser, and watches up to four adapters at once
+(see [Windows app](#windows-app)). The Android and Quest apps and the web version are built from this fork too
+(see [Get it](#get-it) and [Web version](#web-version)).
 
-![Scanning: live HDZero video on the left, the channels found so far on the right](docs/scanning.jpg)
-
-<img src="docs/manual-tune.jpg" width="49%" alt="Tune manually: the channel grid, with recent channels on the left"> <img src="docs/settings.jpg" width="49%" alt="Settings: video options, each marked if it costs more CPU">
+> **Tried the web version on Windows and it didn't work?** That's expected: on Windows, WebUSB keeps dropping
+> the adapter's data, on analog as well as HDZero. Use the native Windows app instead. It runs the same
+> receiver, at the full 40 MS/s, and needs nothing but the download and a one-time driver swap. Start at
+> [Windows app: quick start](#quick-start).
 
 Plug a TP-Link Archer T4U v3 into your phone or headset, hit Scan, and it finds every analog and HDZero
 video signal in the air and shows you the one you pick. Spectate a race, follow a friend's flight, or keep an
@@ -19,8 +21,8 @@ eye on your own quad, with no goggles and no receiver module.
 - **Analog and HDZero in one app.** One scan finds both: analog across the 5.8 GHz bands (NTSC and PAL, in
   colour) and HDZero on Raceband and the Lowband (720p60, 540p90, 540p60 and 1080p30, at the VTX's 4:3 or 16:9, with
   the pilot's OSD drawn over the picture).
-- **Meta Quest 3 / 3S.** An immersive mode with the picture fixed in front of you like goggles, over black or
-  your room (passthrough). Adjust the picture size and distance to taste.
+- **Meta Quest 3 / 3S** (tested by Kepyur's author only, see [Get it](#get-it)). An immersive
+  mode with the picture fixed in front of you like goggles, over black or your room (passthrough). Adjust the picture size and distance to taste.
 - **Two antennas.** The adapter's two antennas are combined for a cleaner picture that holds through fades
   (Settings → Video → Diversity → Combine). Best is there if you want less CPU: it receives on the better
   antenna alone. For now the change from one antenna to the other is a bit rough on HDZero: the picture can
@@ -28,17 +30,22 @@ eye on your own quad, with no goggles and no receiver module.
 - **Built for spectating.** Your last-used channels on the start screen, a manual tune grid, signal and
   latency at a glance, warning stripes at the screen's edges when the signal fades, and the last frame kept on screen after a
   signal loss, so you can see where the drone went down.
-- **Low latency.** Measured and shown on screen: about 13 ms on a Quest 3S with HDZero.
-- **On Windows, natively.** One to four adapters on one PC, each feed in its own tile, analog and HDZero, at
-  the full 40 MS/s (see [Windows app](#windows-app)).
+- **Low latency.** Measured and shown on screen: about 13 ms on a Quest 3S with HDZero (Kepyur's measurement).
+- **On Windows, natively.** A real Windows app, not a web page: one to four adapters on one PC, each feed in
+  its own tile, analog and HDZero, at the full 40 MS/s. It works where the web version fails on Windows (see
+  [Windows app](#windows-app)).
 - **In the browser too.** The [web version](https://fredericktky.github.io/Open58/) runs the same receiver in
-  Chrome or Edge on a computer, analog and HDZero, with the phone app's screens: a laptop ground station
+  Chrome or Edge on macOS and Linux, analog and HDZero, with the phone app's screens: a laptop ground station
   with nothing to install. It also works offline and can be installed as an app.
 
 ## What you need
 
 - A supported **USB Wi-Fi adapter** (see below).
-- An **Android phone** (Android 10 or newer, 64-bit) with a USB-C OTG adapter, or a **Meta Quest 3 / 3S**.
+- One of:
+  - an **Android phone** (Android 10 or newer, 64-bit) with a USB-C OTG adapter,
+  - a **Meta Quest 3 / 3S** (tested by Kepyur's author only),
+  - a **Windows 10 / 11 PC** (64-bit) with a USB 3 port, for the [native app](#windows-app),
+  - a **Mac or Linux computer** with Chrome or Edge, for the [web version](#web-version).
 
 ## Supported Wi-Fi adapters
 
@@ -58,9 +65,12 @@ Download from Open58's [Releases page](https://github.com/fredericktky/Open58/re
 **Open58 main** pre-release:
 
 - `open58-android.apk` for Android phones
-- `open58-quest.apk` for the Meta Quest 3 / 3S (sideload it with developer mode on)
-- `open58-windows.zip` for Windows PCs: unzip it and double-click `Open58-Web.bat` or `Open58-Web-AVX2.bat` (see
-  [Windows app](#windows-app))
+- `open58-quest.apk` for the Meta Quest 3 / 3S (sideload it with developer mode on). **Only tested by Kepyur's
+  author, gilankpam, not by me:** I don't have a Quest. The Quest features and notes here come from Kepyur. If
+  something breaks on the Quest, I can't look into it, so use it as it is. Kepyur's own
+  [Quest release](https://github.com/gilankpam/kepyur/releases) is the one its author tests.
+- `open58-windows.zip` for Windows PCs, the native app (also the answer if the web version failed on Windows):
+  unzip it and double-click `Open58-Web.bat` (see [Windows app: quick start](#quick-start))
 
 They are built from `main` on every push and replaced each time. Open58 uses its own app ID (`com.open58.app`), so it
 can be installed alongside Kepyur. Kepyur's own signed releases are on
@@ -69,36 +79,26 @@ can be installed alongside Kepyur. Kepyur's own signed releases are on
 On the Quest, open the channel list and settings by pinching with your left hand, palm toward you, or by
 pressing the left controller's ≡ button.
 
-## Web version
-
-**https://fredericktky.github.io/Open58/**: plug the adapter into your computer, click Connect, and use your
-monitor as the video receiver. Works in Chrome and Edge on macOS and Linux (Firefox and Safari have no WebUSB, and on Windows it
-currently fails). It is the phone
-app in a browser window: analog and HDZero (with its OSD), both antennas, the channel panel, manual tune,
-Settings and the readout.
-
-- **At the field without internet:** open the page once at home. After that it loads offline, and Chrome or
-  Edge can install it as an app (the install icon in the address bar).
-- **Keys:** `C` the channel list, `S` stats, `F` full screen, `Esc` closes. Move the mouse over the picture for
-  Tune, Stats and Settings.
-- **HDZero needs a fast enough computer** and a steady USB 3 link at 40 MS/s. If yours can't keep up, the
-  picture stutters and the readout and edges say so (dropped frames, "USB link unstable"). Analog is watched at
-  20 MS/s, which leaves the link twice the time.
-
-- **Windows: the web version does not work at the moment.** WebUSB fails on Windows, so use the native
-  [Windows app](#windows-app) instead. It needs the same one-time driver swap: replace the adapter's driver with
-  WinUSB using [Zadig](https://zadig.akeo.ie/) (Options → List All Devices → the adapter, e.g. "802.11ac NIC"
-  with USB ID 2357 0115 → WinUSB → Replace Driver).
-- **Linux:** keep the `rtw88_8822bu` driver off the adapter and give your user access to it (a udev rule).
-- **macOS:** nothing to set up.
-
 ## Windows app
 
-A native Windows build that drives the adapters directly through WinUSB. It reaches the full 40 MS/s that the
-browser cannot, and watches several adapters at once.
+A native Windows build that drives the adapters directly through WinUSB, with no browser and no WebUSB in the
+way. **If the web version failed for you on Windows, this is the one to use.** It reaches the full 40 MS/s that
+the browser cannot, and watches several adapters at once.
 
-- **Download:** `open58-windows.zip` from the [Releases page](https://github.com/fredericktky/Open58/releases), and
-  unzip it anywhere. Or build it yourself: run `scripts/build-windows.sh` (and `scripts/build-windows-avx2.sh` for the
+### Quick start
+
+1. **Swap the driver, once per adapter.** Plug the adapter in, open [Zadig](https://zadig.akeo.ie/), choose
+   Options → List All Devices, pick the adapter (e.g. "802.11ac NIC" with USB ID 2357 0115), select **WinUSB**
+   and click **Replace Driver**. The adapter stops working as Wi-Fi on this PC until you swap the driver back.
+2. **Download** `open58-windows.zip` from the [Releases page](https://github.com/fredericktky/Open58/releases)
+   and unzip it anywhere.
+3. **Double-click `Open58-Web.bat`.** It starts the receiver and opens its view in your browser. The page is
+   served by the app on your own PC: the browser only shows the picture, it doesn't talk to the adapter.
+4. Hit **Scan**, or tune a channel by hand.
+
+### More detail
+
+- **Build it yourself:** run `scripts/build-windows.sh` (and `scripts/build-windows-avx2.sh` for the
   AVX2 build) in Git Bash (needs Docker), then
   `npm ci && npm run build` in `web/app`.
 - **Run:** double-click one of the `.bat` files (close one before starting another: they all want the adapters):
@@ -111,16 +111,37 @@ browser cannot, and watches several adapters at once.
 
   Every build keeps the app off CPUs 0 and 1, where Windows runs the USB driver, so the adapter's stream is not
   starved. To compare without it, set `KEPYUR_ALL_CORES=1` before starting.
-- **Driver:** swap the adapter's driver for WinUSB once with [Zadig](https://zadig.akeo.ie/) (steps under
-  [Web version](#web-version)).
+- **Driver:** swap the adapter's driver for WinUSB once with [Zadig](https://zadig.akeo.ie/) (step 1 of the
+  [quick start](#quick-start)).
 - **Details:** [several adapters](docs/WINDOWS-MULTI-ADAPTER.md), [USB power saving](docs/WINDOWS-USB-POWER.md)
   and [performance](docs/WINDOWS-PERFORMANCE.md).
 
+## Web version
+
+**https://fredericktky.github.io/Open58/**: plug the adapter into your computer, click Connect, and use your
+monitor as the video receiver. Works in Chrome and Edge on macOS and Linux (Firefox and Safari have no WebUSB). **On
+Windows, use the [native Windows app](#windows-app)**: WebUSB fails there. It is the phone
+app in a browser window: analog and HDZero (with its OSD), both antennas, the channel panel, manual tune,
+Settings and the readout.
+
+- **At the field without internet:** open the page once at home. After that it loads offline, and Chrome or
+  Edge can install it as an app (the install icon in the address bar).
+- **Keys:** `C` the channel list, `S` stats, `F` full screen, `Esc` closes. Move the mouse over the picture for
+  Tune, Stats and Settings.
+- **HDZero needs a fast enough computer** and a steady USB 3 link at 40 MS/s. If yours can't keep up, the
+  picture stutters and the readout and edges say so (dropped frames, "USB link unstable"). Analog is watched at
+  20 MS/s, which leaves the link twice the time.
+
+- **Windows: use the [Windows app](#windows-app) instead.** On Windows, WebUSB keeps dropping the adapter's data
+  (analog and HDZero alike), so the web version shows no picture there. The native app runs the same receiver without WebUSB.
+- **Linux:** keep the `rtw88_8822bu` driver off the adapter and give your user access to it (a udev rule).
+- **macOS:** nothing to set up.
+
 ## Known issues
 
-- **Quest:** the picture freezes for about 2.5 s once every one to four minutes while the app restarts the
-  adapter. How often depends on the USB-C adapter between the headset and the Wi-Fi adapter, so try another
-  one or a shorter path.
+- **Quest** (reported in Kepyur, not checked in Open58): the picture freezes for about 2.5 s once every one to
+  four minutes while the app restarts the adapter. How often depends on the USB-C adapter between the headset
+  and the Wi-Fi adapter, so try another one or a shorter path.
 - **HDZero: some channels show small boxes.** The adapter can only tune in 5 MHz steps. On a channel between two
   steps, its own centre lands inside the HDZero signal and damages a few blocks of every frame. The HDZero goggles
   are not affected.
