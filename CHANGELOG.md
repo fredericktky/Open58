@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## v0.1.0 — 2026-12-18
+
+First versioned release of **Open58** (Windows, Android, and Meta Quest):
+
+- **5.8 GHz RF Spectrum Analyzer & Waterfall (Windows & Android):**
+  - Continuous band sweeps (`5.8G Main` 5640–5960 MHz and `Full + Low` 5340–5960 MHz) plus `Live 40M` zero-retune 20 Hz fine-resolution view.
+  - Auto peak detection badges, live 3rd-order IMD warning overlay, toggleable 5 GHz Wi-Fi channel overlay, classic 8-channel Bar-Graph mode, optional Cleanest-channel highlight, and Baseline diff "New Signal" alerts.
+  - Click/tap any frequency to inspect or jump straight into watching (Analog or HDZero).
+- **Standalone Windows Executables (SSE2 & AVX2+FMA):**
+  - The Web UI is now embedded directly inside `open58-host.exe` and `open58-host-avx2.exe`—double-clicking either `.exe` launches the server and opens the browser with no external `site/` folder required.
+- **Native Windows Multi-Adapter & OBS Support:**
+  - Watch 1–4 RTL8812BU adapters natively at 40 MS/s, low-latency strip streaming, and read-only OBS Browser Source mirroring (`/ws/view`).
+- **New Open58 App Icon:** Updated Android adaptive launcher icons and Web/PWA icons.
+
 ## v0.0.3 — 2026-12-15
 
 - **wifi-sdr on upstream main of 2026-12-15** (a79f701): the adapter frees a USB 3 stall itself once one has

@@ -51,8 +51,10 @@ jobs:
           KEPYUR_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEPYUR_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          export KEPYUR_KEYSTORE="$RUNNER_TEMP/release.jks"
-          echo "$KEYSTORE_BASE64" | base64 -d > "$KEPYUR_KEYSTORE"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            export KEPYUR_KEYSTORE="$RUNNER_TEMP/release.jks"
+            echo "$KEYSTORE_BASE64" | base64 -d > "$KEPYUR_KEYSTORE"
+          fi
           nix-shell --run "cd android && gradle --no-daemon -q assemblePhoneRelease assembleQuestRelease"
 
       - uses: actions/upload-artifact@v4
