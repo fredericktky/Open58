@@ -1,4 +1,4 @@
-// libusb enumeration and targeted USB 2 -> USB 3 switching for RTL8812BU adapters.
+// libusb enumeration, and targeted USB 2 -> USB 3 switching for RTL8812BU adapters.
 #pragma once
 #include <string>
 #include <vector>
@@ -6,9 +6,15 @@
 #include "adapters.h"
 #include "usbmode.h"
 
+struct libusb_device;
+
 namespace kp {
 
-// List every connected kepyur-supported adapter (RTL8812BU and its OEM aliases), sorted by bus/port.
+// A device's USB port path ("4", "1.4").
+std::string usb_port_path(libusb_device *d);
+
+// List every connected adapter this build supports (RTL8812BU and its OEM aliases; the MT7921AU where it is built),
+// sorted by bus/port.
 std::vector<AdapterInfo> list_adapters(std::string *error = nullptr);
 
 struct Usb3SwitchResult {

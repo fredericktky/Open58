@@ -24,7 +24,7 @@ export function createHostFeed(adapter, slotIndex) {
     bus: adapter.bus,
     port: adapter.port ?? '',
     id: adapter.id ?? '',
-    model: adapter.model ?? 'RTL8812BU',
+    model: adapter.model ?? 'Adapter',
     usb: adapter.usb ?? 3,
     mac: '',
     state: 'idle', // 'connecting' | 'opening' | 'running' | 'error' | 'closed'

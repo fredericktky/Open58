@@ -234,7 +234,10 @@ open class MainActivity : Activity() {
     // ---------------------------------------------------------------------------------------- USB
     private fun ours(d: UsbDevice) = // T4U v3, T3U, T3U Plus; Realtek's own 8812BU id
         (d.vendorId == 0x2357 && d.productId in setOf(0x0115, 0x012d, 0x0138)) ||
-            (d.vendorId == 0x0bda && d.productId == 0xb812)
+            (d.vendorId == 0x0bda && d.productId == 0xb812) || mt7921(d)
+
+    private fun mt7921(d: UsbDevice) = // MediaTek MT7921AU: MediaTek's own id, COMFAST
+        (d.vendorId == 0x0e8d && d.productId == 0x7961) || (d.vendorId == 0x3574 && d.productId == 0x6211)
 
     internal fun connect() {
         if (state == AppState.OPENING || state == AppState.RUNNING) return
@@ -263,7 +266,8 @@ open class MainActivity : Activity() {
         Native.log("adapter ${d.deviceName} ${"%04x:%04x".format(d.vendorId, d.productId)} fd=$fd")
         setState(AppState.OPENING)
         worker.execute {
-            val sw = Native.usb3Switch(fd)
+            // (the switch is a Realtek register: nothing an MT7921AU may be sent)
+            val sw = if (mt7921(d)) "" else Native.usb3Switch(fd)
             if (sw.startsWith("requested")) {
                 // the adapter drops off the bus and comes back as SuperSpeed: a new device, a new permission
                 ui.post {
@@ -278,6 +282,7 @@ open class MainActivity : Activity() {
             ui.post {
                 expectReenumerate = false
                 when {
+                    err.startsWith("the MT7921AU needs a USB 3 port") -> setState(AppState.USB2)
                     err.isNotEmpty() -> fail("The radio did not start", "Unplug the adapter, plug it back in and try again.", err)
                     !Native.superspeed() -> setState(AppState.USB2)
                     else -> {
@@ -522,7 +527,7 @@ open class MainActivity : Activity() {
         val again = { c: Context -> primaryButton(c, "Try again", R.drawable.ic_refresh) { closeRadio(); state = AppState.NO_ADAPTER; connect() } }
         when (s) {
             AppState.NO_ADAPTER -> showCard(CardSpec(R.drawable.ic_usb, Tone.TEXT, false, "Plug in the adapter",
-                "Connect the TP-Link Archer T4U v3 to your phone's USB-C port with a USB 3 OTG cable.", "Waiting for the adapter…", emptyList()))
+                "Connect a TP-Link Archer T4U v3 or an MT7921AU adapter to your phone's USB-C port with a USB 3 OTG cable.", "Waiting for the adapter…", emptyList()))
             AppState.PERMISSION -> showCard(CardSpec(R.drawable.ic_permission, Tone.TEXT, false, "Allow Open58 to use the adapter",
                 "Android will ask for permission. Tap Allow, and tick \u201cAlways open Open58\u201d to skip this next time.", null,
                 listOf({ c: Context -> primaryButton(c, "Ask again") { connect() } })))

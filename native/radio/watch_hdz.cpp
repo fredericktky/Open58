@@ -10,6 +10,7 @@
 #include "log.h"
 #include "radio.h"
 #include "receiver.h"
+#include "rx_backend.h"
 #include "stream_cu.h"
 #include "tables.h"
 

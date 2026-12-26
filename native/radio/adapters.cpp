@@ -47,7 +47,13 @@ std::string adapter_model_name(uint16_t vid, uint16_t pid) {
   if (vid == 0x2357 && pid == 0x0138) return "TP-Link Archer T3U Plus";
   if (vid == 0x2357 && pid == 0x012d) return "TP-Link Archer T3U";
   if (vid == 0x0bda && pid == 0xb812) return "Realtek RTL8812BU";
+  if (vid == 0x3574 && pid == 0x6211) return "COMFAST MT7921AU";
+  if (is_mt7921(vid, pid)) return "MediaTek MT7921AU";
   return "RTL8812BU";
+}
+
+bool is_mt7921(uint16_t vid, uint16_t pid) {
+  return (vid == 0x0e8d && pid == 0x7961) || (vid == 0x3574 && pid == 0x6211);
 }
 
 std::string usb_id_string(uint16_t vid, uint16_t pid) {

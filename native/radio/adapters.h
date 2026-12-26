@@ -12,7 +12,7 @@ struct AdapterInfo {
   std::string port;        // USB port path ("4", "1.4"); empty if unavailable
   uint16_t vid = 0;
   uint16_t pid = 0;
-  uint16_t rtl_pid = 0;    // underlying Realtek PID (e.g. 0xb812 for RTL8812BU)
+  uint16_t rtl_pid = 0;    // underlying Realtek PID (e.g. 0xb812 for RTL8812BU); 0 for an MT7921AU
   bool superspeed = false; // USB 3+
   std::string speed_name;  // "USB 3", "USB 2", "USB 1.1", "unknown"
   std::string model;       // friendly name from VID:PID
@@ -20,6 +20,9 @@ struct AdapterInfo {
 
 // Friendly adapter name for a supported VID:PID.
 std::string adapter_model_name(uint16_t vid, uint16_t pid);
+
+// The MediaTek MT7921AU adapters radio/mt7921_rx.h can drive.
+bool is_mt7921(uint16_t vid, uint16_t pid);
 
 // Lowercase "vvvv:pppp" USB ID string.
 std::string usb_id_string(uint16_t vid, uint16_t pid);

@@ -9,17 +9,21 @@
 #include "log.h"
 #include "session.h"
 
+#ifndef KP_MT7921
+#define KP_MT7921 0
+#endif
+
 namespace kp {
 
-namespace {
-
-std::string port_path(libusb_device *d) {
+std::string usb_port_path(libusb_device *d) {
   uint8_t ports[8];
   const int n = libusb_get_port_numbers(d, ports, sizeof ports);
   std::string s;
   for (int i = 0; i < n; i++) s += (i ? "." : "") + std::to_string(ports[i]);
   return s;
 }
+
+namespace {
 
 const char *speed_label(int speed, bool superspeed) {
   switch (speed) {
@@ -62,15 +66,16 @@ std::vector<AdapterInfo> list_adapters(std::string *error) {
     libusb_device_descriptor dd{};
     if (libusb_get_device_descriptor(list[i], &dd) != 0) continue;
     const uint16_t rtl = wsdr::realtek_pid(dd.idVendor, dd.idProduct);
-    if (rtl != wsdr::kPid8812bu) continue;
+    const bool mtk = KP_MT7921 && is_mt7921(dd.idVendor, dd.idProduct);
+    if (rtl != wsdr::kPid8812bu && !mtk) continue;
     const int speed = libusb_get_device_speed(list[i]);
     const bool ss = speed != LIBUSB_SPEED_UNKNOWN ? speed >= LIBUSB_SPEED_SUPER : dd.bcdUSB >= 0x0300;
     AdapterInfo a;
     a.bus = libusb_get_bus_number(list[i]);
-    a.port = port_path(list[i]);
+    a.port = usb_port_path(list[i]);
     a.vid = dd.idVendor;
     a.pid = dd.idProduct;
-    a.rtl_pid = rtl;
+    a.rtl_pid = mtk ? 0 : rtl;
     a.superspeed = ss;
     a.speed_name = speed_label(speed, ss);
     a.model = adapter_model_name(dd.idVendor, dd.idProduct);
@@ -102,6 +107,11 @@ Usb3SwitchResult switch_adapter_usb3(int bus, const std::string &port, bool wait
 
   if (target.superspeed) {
     res.status = wsdr::Usb3Switch::NotNeeded;
+    return res;
+  }
+
+  if (is_mt7921(target.vid, target.pid)) {  // (nothing to ask the chip for: the port or the cable is a USB 2 one)
+    res.detail = "the MT7921AU is at USB 2 and needs USB 3: use a USB 3 port, and push the plug in fully";
     return res;
   }
 

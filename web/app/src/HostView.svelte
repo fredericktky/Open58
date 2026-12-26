@@ -255,7 +255,7 @@
   >
     {#if feeds.length === 0}
       <div class="empty">
-        <h2>No RTL8812BU adapters connected</h2>
+        <h2>No supported adapters connected</h2>
         <p>Plug in 1 to 4 adapters with the WinUSB driver (Zadig), then click Refresh.</p>
         <button class="primary-btn" onclick={() => refreshAdapters(true)}>Refresh adapters</button>
       </div>

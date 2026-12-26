@@ -8,4 +8,8 @@
     <usb-device vendor-id="9047" product-id="312" />
     <!-- Realtek RTL8812BU -->
     <usb-device vendor-id="3034" product-id="47122" />
+    <!-- MediaTek MT7921AU, MediaTek's own ID -->
+    <usb-device vendor-id="3725" product-id="31073" />
+    <!-- COMFAST MT7921AU -->
+    <usb-device vendor-id="13684" product-id="25105" />
 </resources>

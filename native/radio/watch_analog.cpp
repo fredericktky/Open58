@@ -7,6 +7,7 @@
 #include "log.h"
 #include "radio.h"
 #include "receiver.h"
+#include "rx_backend.h"
 #include "stream_cu.h"
 
 namespace kp {
@@ -47,6 +48,7 @@ int Radio::begin_watch_analog() {
   _snr_db = -1;
   _vstats = {}, _fps = 0;  // the last channel's lock until the new decoder's first second: not this one's
   _picture_poor = false;
+  if (_analog_at_40) return 1;
   return (_fallback || !_superspeed) && _watch_rate == 1 ? 2 : _watch_rate;
 }
 
@@ -89,7 +91,7 @@ bool Radio::watch_fault(double hz) {
     const int64_t t = now_ms();
     std::lock_guard<std::mutex> l(_m);
     _faults.add(t);
-    if (_fe_fs != 40e6 || !_faults.unstable(t)) return false;
+    if (_fe_fs != 40e6 || _analog_at_40 || !_faults.unstable(t)) return false;
     _fallback = true;
     _faults.clear();
   }

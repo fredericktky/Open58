@@ -64,6 +64,25 @@ if(KEPYUR_RADIO)
   target_include_directories(kepyur_radio PUBLIC radio)
   target_link_libraries(kepyur_radio PUBLIC kepyur_dsp hdz_dsp wsdrcore)
   target_compile_options(kepyur_radio PRIVATE ${_KP_OPT} -Wall -Wextra)
+  # The MediaTek MT7921AU, through BirriaSDR (third_party/birriasdr/README.open58.md)
+  set(_BIRRIA ${KEPYUR_ROOT}/third_party/birriasdr)
+  add_library(birriasdr STATIC ${_BIRRIA}/src/device.c ${_BIRRIA}/src/io.c ${_BIRRIA}/src/usb.c ${_BIRRIA}/src/usb_stream.c
+    ${_BIRRIA}/src/stream.c ${_BIRRIA}/src/chips/mt7921_boot.c ${_BIRRIA}/src/chips/mt7921_rf.c
+    ${_BIRRIA}/src/chips/mt7921_tune.c ${_BIRRIA}/src/chips/mt7921_gain.c ${_BIRRIA}/src/chips/mt7921_capture.c
+    ${_BIRRIA}/src/chips/mt7921_filter.c ${_BIRRIA}/src/chips/mt7921_frame.c ${_BIRRIA}/src/chips/mt7925.c)
+  target_compile_features(birriasdr PRIVATE c_std_11)
+  target_compile_definitions(birriasdr PRIVATE _POSIX_C_SOURCE=200809L $<$<PLATFORM_ID:Darwin>:_DARWIN_C_SOURCE>)
+  target_include_directories(birriasdr PUBLIC ${_BIRRIA}/include PRIVATE ${_BIRRIA}/src)
+  target_compile_options(birriasdr PRIVATE -O2 -Wall)
+  find_package(Threads REQUIRED)
+  if(WIN32 OR ANDROID)
+    target_link_libraries(birriasdr PUBLIC usb-1.0-static Threads::Threads)
+  else()
+    target_link_libraries(birriasdr PUBLIC devourer Threads::Threads)
+  endif()
+  target_sources(kepyur_radio PRIVATE radio/mt7921_rx.cpp)
+  target_compile_definitions(kepyur_radio PRIVATE KP_MT7921=1)
+  target_link_libraries(kepyur_radio PUBLIC birriasdr)
 endif()
 
 # ---- the decoders on a recording. Desktop, and on a device for their speed (scripts/phone.sh bench) ----
@@ -129,6 +148,12 @@ if(NOT ANDROID)
   target_compile_options(kp_adapters_test PRIVATE -O1 -g -Wall -Wextra -UNDEBUG)
   add_test(NAME adapters COMMAND kp_adapters_test)
   set_tests_properties(adapters PROPERTIES LABELS kp)
+  # the MT7921AU's gain codes, samples and gap counting
+  add_executable(kp_mt7921_test tests/mt7921_test.cpp)
+  target_include_directories(kp_mt7921_test PRIVATE radio)
+  target_compile_options(kp_mt7921_test PRIVATE -O1 -g -Wall -Wextra -UNDEBUG)
+  add_test(NAME mt7921 COMMAND kp_mt7921_test)
+  set_tests_properties(mt7921 PROPERTIES LABELS kp)
   # the Quest's pure parts (no OpenXR): the open gesture, the refresh, the layers' sizes
   add_executable(quest_gesture_test tests/quest_gesture_test.cpp quest/menu_gesture.cpp)
   add_executable(quest_refresh_test tests/quest_refresh_test.cpp)

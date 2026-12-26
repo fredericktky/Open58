@@ -55,6 +55,13 @@ eye on your own quad, with no goggles and no receiver module.
 | TP-Link Archer T3U | `2357:012d` | Tested |
 | TP-Link Archer T3U Plus | `2357:0138` | Tested |
 | Other RTL8812BU adapters with Realtek's own ID | `0bda:b812` | Should work, untested |
+| MediaTek MT7921AU adapters with MediaTek's own ID | `0e8d:7961` | **Experimental**: analog video received on Windows (R1 and R8); HDZero not tried yet; Android built but not run |
+| COMFAST MT7921AU | `3574:6211` | As above, untested here |
+
+The **MT7921AU** tunes to any frequency instead of 5 MHz steps, so every HDZero channel is received dead centre. It needs
+a USB 3 port and WinUSB (Zadig, as below), and receives with one antenna. A browser cannot drive it. A phone
+needs a USB-C port with USB 3 (it does not stream at USB 2). On a laptop, keep the charger in: on battery one laptop paused USB for 5 ms every few
+seconds, longer than this chip can hold.
 
 Have another USB 3 adapter that [devourer](https://github.com/OpenIPC/devourer) supports? It can be supported
 too: [open an issue](https://github.com/fredericktky/Open58/issues) with the adapter's name and USB ID.

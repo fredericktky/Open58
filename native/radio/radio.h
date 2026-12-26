@@ -1,4 +1,4 @@
-// kepyur radio: one RTL8812BU (wifi-sdr Receiver) + a DSP thread, for two systems: analog FPV and HDZero. Modes:
+// kepyur radio: one adapter (rx_backend.h: an RTL8812BU, or an MT7921AU) + a DSP thread, for two systems: analog FPV and HDZero. Modes:
 //   scan   - analog: sweep the analog FPV bands, list humps that pass a sync check; HDZero: tune R1..R8 in turn,
 //            list the channels where the decoder locks. Either or both, into one list of pilots.
 //   watch  - tune to one frequency and decode its video as analog or as HDZero (frames to the FrameSink),
@@ -41,11 +41,9 @@
 #include "select.h"
 #endif
 
-namespace wsdr {
-class Receiver;
-}
-
 namespace kp {
+
+class RxBackend;
 
 enum class Diversity { One, Combine, Best };
 
@@ -235,7 +233,7 @@ private:
   uint64_t drops() const;  // every queue's, since open()
 
   FrameSink _frames;
-  std::unique_ptr<wsdr::Receiver> _rx;
+  std::unique_ptr<RxBackend> _rx;
   int _fd = -1;                        // what open() was given, for reopen()
   int _bus = -1;                       // bus/port of the adapter, for reopen() and status
   std::string _port;
@@ -259,6 +257,8 @@ private:
   double _gain_now = -1, _gain_max = 0;  // status: the gain in use (-1: the chip's AGC); the receiver's range
   Diversity _div_req = Diversity::One;  // set_diversity
   int _paths = 1;                       // what the adapter has
+  double _scan_boost = 0;               // RxBackend::scan_boost_db
+  bool _analog_at_40 = false;           // RxBackend::analog_at_40
   std::atomic<double> _beside{0};       // tune(): the carrier from the frequency the chip was asked for (Hz)
   std::atomic<int> _ants{1};            // antennas the watch listens to (DSP thread writes)
   std::atomic<int> _ant_active{-1};     // Best: the antenna receiving now (DSP thread writes); -1: not a Best watch

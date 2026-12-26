@@ -34,6 +34,8 @@ static void test_sort_and_format() {
   assert(usb_id_string(0x2357, 0x0115) == "2357:0115");
   assert(adapter_model_name(0x2357, 0x0115) == "TP-Link Archer T4U v3");
   assert(adapter_model_name(0x0bda, 0xb812) == "Realtek RTL8812BU");
+  assert(adapter_model_name(0x0e8d, 0x7961) == "MediaTek MT7921AU" && is_mt7921(0x0e8d, 0x7961));
+  assert(is_mt7921(0x3574, 0x6211) && !is_mt7921(0x0e8d, 0x7925) && !is_mt7921(0x2357, 0x0115));
 }
 
 static void test_pick_adapter() {

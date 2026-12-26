@@ -11,6 +11,7 @@
 
 #include "log.h"
 #include "receiver.h"
+#include "rx_backend.h"
 #include "stream88xx.h"
 #include "stream_cu.h"
 
@@ -99,7 +100,7 @@ bool Radio::superspeed() const {
 void Radio::open(int fd, int bus, std::string port) {
   close();
   auto log = std::make_shared<Logger>();
-  auto rx = std::make_unique<wsdr::Receiver>(log);
+  auto rx = make_rx_backend(log, fd, bus, port);
   wsdr::RxSettings s;
   s.freq = 5769e6;
   s.rate_sel = 1;  // 40 MS/s
@@ -114,7 +115,7 @@ void Radio::open(int fd, int bus, std::string port) {
   else if (bus >= 0 || !port.empty())
     KP_LOGI("radio: opening adapter (bus %d port %s)", bus, port.empty() ? "any" : port.c_str());
   else KP_LOGI("radio: opening adapter (bus scan)");
-  rx->open(wsdr::kPid8812bu, s, bus, port, fd);
+  rx->open(s, bus, port, fd);
   const auto caps = rx->caps();
   KP_LOGI("radio: %s%s, USB %s, fastest continuous rate %.1f MS/s", caps.chip.c_str(),
           caps.mac.empty() ? "" : (" (" + caps.mac + ")").c_str(), caps.superspeed ? "3" : "2",
@@ -130,6 +131,8 @@ void Radio::open(int fd, int bus, std::string port) {
     _gain_max = caps.gain_max;
     _gain_now = -1;
     _paths = caps.paths;
+    _scan_boost = rx->scan_boost_db();
+    _analog_at_40 = rx->analog_at_40();
     _chip = caps.chip;
     _mac = caps.mac;
     _bus = bus;
@@ -143,6 +146,7 @@ void Radio::open(int fd, int bus, std::string port) {
     _faults.clear();
     _dropped_at_watch = 0;
   }
+  _repair.set_allowed(rx->filters_dc());
   _fd = fd;
   _reopens = 0;
   _banks = 0;
@@ -189,7 +193,7 @@ bool Radio::reopen() {
   if (_stop) return false;
   const auto t0 = now_ms();
   try {
-    _rx->open(wsdr::kPid8812bu, _rx->settings(), _bus, _port, _fd);
+    _rx->open(_rx->settings(), _bus, _port, _fd);
     start_stream();
   } catch (const std::exception &e) {
     KP_LOGE("radio: reopen failed: %s", e.what());
@@ -300,6 +304,7 @@ void Radio::tune(double hz, int rate_sel, Kind kind) {
       s.gain_db = _gain_db < kGainAuto ? _gain_db
                   : kind == Kind::Hdz ? _agc.gain()
                   : _mode == Mode::Watch ? std::min(_again.db(), _gain_max > 0 ? _gain_max : 99.0) : kGainScan;
+    if (!s.agc && _gain_db >= kGainAuto && _mode != Mode::Watch) s.gain_db += _scan_boost;
     _gain_now = s.agc ? -1 : s.gain_db;
   }
   KP_LOGD("radio: tune %.0f MHz at %.0f MS/s (%s)", hz / 1e6, wsdr::Receiver::rate_of(rate_sel) / 1e6,

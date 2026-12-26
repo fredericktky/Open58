@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **MediaTek MT7921AU adapters in the Windows and Android apps (experimental):** `0e8d:7961` and COMFAST's `3574:6211`, through
+  [BirriaSDR](https://github.com/luigifcruz/BirriaSDR). They tune to any frequency, so HDZero channels off the 5 MHz grid
+  (R1, R3, R8 ...) no longer have the adapter's DC inside the signal. Tested on one adapter: streaming at 40 MS/s,
+  scanning, retuning, recording. Analog on R1 and R8 has been received
+  with it; analog always runs at 40 MS/s on it, whatever the setting. Not tested yet: HDZero from a real VTX, and the
+  Android and Quest apps with this adapter.
+
 ## v0.1.0 — 2026-12-18
 
 First versioned release of **Open58** (Windows, Android, and Meta Quest):
