@@ -58,10 +58,26 @@ eye on your own quad, with no goggles and no receiver module.
 | MediaTek MT7921AU adapters with MediaTek's own ID | `0e8d:7961` | **Experimental**: analog video received on Windows (R1 and R8); HDZero not tried yet; Android built but not run |
 | COMFAST MT7921AU | `3574:6211` | As above, untested here |
 
-The **MT7921AU** tunes to any frequency instead of 5 MHz steps, so every HDZero channel is received dead centre. It needs
-a USB 3 port and WinUSB (Zadig, as below), and receives with one antenna. A browser cannot drive it. A phone
-needs a USB-C port with USB 3 (it does not stream at USB 2). On a laptop, keep the charger in: on battery one laptop paused USB for 5 ms every few
-seconds, longer than this chip can hold.
+### MT7921AU: exact tuning, for the HDZero boxes
+
+The RTL8812BU tunes only in 5 MHz steps, which is what causes the small boxes on 13 of the 20 HDZero channels
+([Known issues](#known-issues)). The **MT7921AU tunes to the exact frequency**: R1 is received at 5658 MHz, not 5660, so
+the adapter's own centre falls in the empty middle of the HDZero signal, as it does in the goggles. That should remove
+the cause of the boxes instead of cleaning up after it.
+
+**This has not been tested with HDZero yet.** What has been checked, on one adapter on Windows: the tuning (right to
+within 2 kHz, measured on a Wi-Fi signal), streaming at 40 MS/s, scanning, and analog video on R1 and R8.
+[Tell us](https://github.com/fredericktky/Open58/issues) if you try it with HDZero.
+
+- It needs a USB 3 port; it does not stream at USB 2. On a phone that means a USB-C port with USB 3.
+- On Windows it needs the WinUSB driver, like the others ([quick start](#quick-start)).
+- It works in the Windows app, not in the web version: a browser cannot send the USB requests this chip needs. The
+  Android and Quest apps have the code for it, but have not been run with one.
+- Open58 receives with one of its antennas for now.
+- On a laptop, keep the charger in. On battery, the laptop it was tested on paused USB for 5 ms every few seconds, longer
+  than this chip can hold.
+
+This is possible because of [BirriaSDR](https://github.com/luigifcruz/BirriaSDR) (see [Credits](#credits)).
 
 Have another USB 3 adapter that [devourer](https://github.com/OpenIPC/devourer) supports? It can be supported
 too: [open an issue](https://github.com/fredericktky/Open58/issues) with the adapter's name and USB ID.
@@ -149,7 +165,7 @@ Settings and the readout.
 - **Quest** (reported in Kepyur, not checked in Open58): the picture freezes for about 2.5 s once every one to
   four minutes while the app restarts the adapter. How often depends on the USB-C adapter between the headset
   and the Wi-Fi adapter, so try another one or a shorter path.
-- **HDZero: some channels show small boxes.** The adapter can only tune in 5 MHz steps. On a channel between two
+- **HDZero: some channels show small boxes (RTL8812BU adapters).** The adapter can only tune in 5 MHz steps. On a channel between two
   steps, its own centre lands inside the HDZero signal and damages a few blocks of every frame. The HDZero goggles
   are not affected.
 
@@ -165,7 +181,9 @@ Settings and the readout.
   | Some boxes | R1, R3, R4, R5, R6, R8, L1, L2, L3, L4, L6, L7, L8 |
 
   Open58 cleans up most of it, and **Hide broken blocks** (Settings; on by default) hides most of the boxes that
-  are left. For a fully clean picture, put the VTX on one of the clean channels. Details:
+  are left. For a fully clean picture, put the VTX on one of the clean channels. An
+  [MT7921AU adapter](#mt7921au-exact-tuning-for-the-hdzero-boxes) should not have the problem at all, but that is not
+  tested with HDZero yet. Details:
   [docs/HDZERO-OFF-GRID-CHANNELS.md](docs/HDZERO-OFF-GRID-CHANNELS.md).
 
 ## Building and technical notes
@@ -186,10 +204,16 @@ How it works, how to build it, and the measurements behind it are in [docs/DEVEL
 - **[Play RX](https://github.com/scerstt/PlayRX)**: fpvDROID's picture processing came from it.
 - **[wifi-sdr](https://github.com/snokvist/wifi-sdr)** and **[devourer](https://github.com/OpenIPC/devourer)**: they turn
   the adapter's Wi-Fi chip into a software-defined radio, which Open58, like Kepyur, stands on.
+- **[BirriaSDR](https://github.com/luigifcruz/BirriaSDR)** by Luigi Cruz and contributors (Tim Douglas, James Biederbeck,
+  Wang Kang): the library that turns the MT7921AU into a software-defined radio. All of Open58's MT7921AU support is
+  built on it. A copy with small changes is in `third_party/birriasdr`
+  ([what was changed](third_party/birriasdr/README.open58.md)); MIT, with parts under BSD-3-Clause-Clear.
+- **[BirriaSDR-research](https://github.com/Tangy-Soup/BirriaSDR-research)** by Tangy-Soup: found that the chip's Wi-Fi packet
+  detector blanks the signal, and how to switch it off. That is what cleared the dashes from analog video.
 
 ## License
 
-GPL-2.0 (wifi-sdr is GPL-2.0-only): see [LICENSE](LICENSE). The fonts included from other projects are listed
-with their licenses in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+GPL-2.0 (wifi-sdr is GPL-2.0-only): see [LICENSE](LICENSE). The fonts and BirriaSDR, included from other projects, are
+listed with their licenses in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 Open58 and Kepyur are independent projects, not affiliated with or endorsed by HDZero, Divimath, TP-Link or Meta.

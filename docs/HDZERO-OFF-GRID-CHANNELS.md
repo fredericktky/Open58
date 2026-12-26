@@ -10,6 +10,9 @@ carriers right next to the DC point, cannot be removed: the adapter cannot tune 
 Block hiding is built and cuts the remaining boxes roughly in half ("Block hiding" below). Workaround: put the VTX on R2, R7, E1, F1,
 F2, F4 or L5.
 
+An MT7921AU adapter (added 2026-12-26) tunes to the exact frequency, so it should not have this problem on any channel.
+Not tested with HDZero yet.
+
 ## The problem
 
 On R1 (5658 MHz), Kepyur's picture had blocky "boxes" while the HDZero goggles on the same VTX were clean.
