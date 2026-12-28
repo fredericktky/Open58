@@ -11,7 +11,8 @@ Block hiding is built and cuts the remaining boxes roughly in half ("Block hidin
 F2, F4 or L5.
 
 An MT7921AU adapter (added 2026-12-26) tunes to the exact frequency, so it should not have this problem on any channel.
-Not tested with HDZero yet.
+Confirmed on R5 on 2026-12-28: one VTX received by both adapters at once, boxes on the 8812BU and none on the MT7921AU
+([pictures](../README.md#clear-hdzero-video-with-the-mt7921au)). The other channels have not been compared yet.
 
 ## The problem
 

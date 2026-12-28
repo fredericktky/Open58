@@ -2,12 +2,13 @@
 
 ## Unreleased
 
-- **MediaTek MT7921AU adapters in the Windows and Android apps (experimental):** `0e8d:7961` and COMFAST's `3574:6211`, through
+- **MediaTek MT7921AU adapters in the Windows and Android apps, for HDZero without the boxes:** `0e8d:7961` and COMFAST's `3574:6211`, through
   [BirriaSDR](https://github.com/luigifcruz/BirriaSDR). They tune to any frequency, so HDZero channels off the 5 MHz grid
-  (R1, R3, R8 ...) should no longer show boxes (not tested with HDZero yet). Tested on one adapter: streaming at 40 MS/s,
+  (R1, R3, R5, R8 ...) should no longer show boxes. Confirmed on R5: next to an RTL8812BU on the same VTX, its picture was clean where
+  the other's was full of them. The other channels have not been compared yet. Tested on one adapter: streaming at 40 MS/s,
   scanning, retuning, recording. Analog on R1 and R8 has been received
-  with it; analog always runs at 40 MS/s on it, whatever the setting. Not tested yet: HDZero, and the Android
-  and Quest apps with this adapter.
+  with it; analog always runs at 40 MS/s on it, whatever the setting. Not tested yet: the Android and Quest apps
+  with this adapter.
 
 ## v0.1.0 — 2026-12-18
 

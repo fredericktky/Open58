@@ -7,6 +7,25 @@ Windows app** that drives the adapter directly, without the browser, and watches
 (see [Windows app](#windows-app)). The Android and Quest apps and the web version are built from this fork too
 (see [Get it](#get-it) and [Web version](#web-version)).
 
+## Clear HDZero video with the MT7921AU
+
+**On HDZero channels where the usual RTL8812BU adapters show boxes, a MediaTek MT7921AU adapter gives a clean picture.**
+
+| RTL8812BU | MT7921AU |
+|---|---|
+| ![HDZero on R5 with an RTL8812BU: small grey, white and coloured boxes all over the picture](docs/hdzero-r5-rtl8812bu.jpg) | ![The same moment with an MT7921AU: a clean picture, no boxes](docs/hdzero-r5-mt7921au.jpg) |
+
+*One HDZero VTX on R5 (5806 MHz), received by both adapters at the same time in the Open58 Windows app.*
+
+**Why:** the RTL8812BU tunes only in 5 MHz steps, so it receives R5 at 5805 MHz, and its own centre lands inside the
+HDZero signal and damages the picture. That happens on 13 of the 20 HDZero channels ([which ones](#known-issues)). The
+MT7921AU tunes to the exact frequency, 5806 MHz, as the goggles do, so the cause is gone instead of being cleaned up
+afterwards.
+
+It works in the [Windows app](#windows-app). HDZero has been compared on R5 so far; the other channels should be the same.
+See the [supported adapters](#supported-wi-fi-adapters) and [what to know about this one](#mt7921au-notes). It is
+possible because of [BirriaSDR](https://github.com/luigifcruz/BirriaSDR) (see [Credits](#credits)).
+
 > **Tried the web version on Windows and it didn't work?** That's expected: on Windows, WebUSB keeps dropping
 > the adapter's data, on analog as well as HDZero. Use the native Windows app instead. It runs the same
 > receiver, at the full 40 MS/s, and needs nothing but the download and a one-time driver swap. Start at
@@ -55,29 +74,20 @@ eye on your own quad, with no goggles and no receiver module.
 | TP-Link Archer T3U | `2357:012d` | Tested |
 | TP-Link Archer T3U Plus | `2357:0138` | Tested |
 | Other RTL8812BU adapters with Realtek's own ID | `0bda:b812` | Should work, untested |
-| MediaTek MT7921AU adapters with MediaTek's own ID | `0e8d:7961` | **Experimental**: analog video received on Windows (R1 and R8); HDZero not tried yet; Android built but not run |
-| COMFAST MT7921AU | `3574:6211` | As above, untested here |
+| MediaTek MT7921AU adapters with MediaTek's own ID | `0e8d:7961` | **Best for HDZero.** Tested on Windows: HDZero on R5, analog on R1 and R8. Android built but not run |
+| COMFAST MT7921AU | `3574:6211` | Same chip, should work, untested |
 
-### MT7921AU: exact tuning, for the HDZero boxes
+### MT7921AU notes
 
-The RTL8812BU tunes only in 5 MHz steps, which is what causes the small boxes on 13 of the 20 HDZero channels
-([Known issues](#known-issues)). The **MT7921AU tunes to the exact frequency**: R1 is received at 5658 MHz, not 5660, so
-the adapter's own centre falls in the empty middle of the HDZero signal, as it does in the goggles. That should remove
-the cause of the boxes instead of cleaning up after it.
-
-**This has not been tested with HDZero yet.** What has been checked, on one adapter on Windows: the tuning (right to
-within 2 kHz, measured on a Wi-Fi signal), streaming at 40 MS/s, scanning, and analog video on R1 and R8.
-[Tell us](https://github.com/fredericktky/Open58/issues) if you try it with HDZero.
+This is the adapter to get for HDZero: [see the comparison](#clear-hdzero-video-with-the-mt7921au).
 
 - It needs a USB 3 port; it does not stream at USB 2. On a phone that means a USB-C port with USB 3.
 - On Windows it needs the WinUSB driver, like the others ([quick start](#quick-start)).
 - It works in the Windows app, not in the web version: a browser cannot send the USB requests this chip needs. The
   Android and Quest apps have the code for it, but have not been run with one.
-- Open58 receives with one of its antennas for now.
+- Open58 receives with one of its antennas for now. The RTL8812BU adapters use both.
 - On a laptop, keep the charger in. On battery, the laptop it was tested on paused USB for 5 ms every few seconds, longer
   than this chip can hold.
-
-This is possible because of [BirriaSDR](https://github.com/luigifcruz/BirriaSDR) (see [Credits](#credits)).
 
 Have another USB 3 adapter that [devourer](https://github.com/OpenIPC/devourer) supports? It can be supported
 too: [open an issue](https://github.com/fredericktky/Open58/issues) with the adapter's name and USB ID.
@@ -181,9 +191,8 @@ Settings and the readout.
   | Some boxes | R1, R3, R4, R5, R6, R8, L1, L2, L3, L4, L6, L7, L8 |
 
   Open58 cleans up most of it, and **Hide broken blocks** (Settings; on by default) hides most of the boxes that
-  are left. For a fully clean picture, put the VTX on one of the clean channels. An
-  [MT7921AU adapter](#mt7921au-exact-tuning-for-the-hdzero-boxes) should not have the problem at all, but that is not
-  tested with HDZero yet. Details:
+  are left. For a fully clean picture, put the VTX on one of the clean channels. Or
+  use an [MT7921AU adapter](#clear-hdzero-video-with-the-mt7921au), which tunes exactly and showed no boxes on R5. Details:
   [docs/HDZERO-OFF-GRID-CHANNELS.md](docs/HDZERO-OFF-GRID-CHANNELS.md).
 
 ## Building and technical notes
