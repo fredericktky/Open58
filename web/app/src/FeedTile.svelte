@@ -94,8 +94,8 @@
           <span class="fps">{Math.round(watchInfo?.fps ?? feed.paintedFps)} fps</span>
         {/if}
         {#if feed.viewers > 0}
-          <span class="obs-live" title="{feed.viewers} OBS viewer{feed.viewers === 1 ? '' : 's'} connected">
-            OBS · {feed.viewers}
+          <span class="obs-live" title="{feed.viewers} other window{feed.viewers === 1 ? "" : "s"} (TV, OBS) showing this feed">
+            TV/OBS · {feed.viewers}
           </span>
         {/if}
       {/if}

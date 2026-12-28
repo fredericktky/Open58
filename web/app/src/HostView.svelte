@@ -3,6 +3,10 @@
   import FeedTile from './FeedTile.svelte';
   import ObsModal from './ObsModal.svelte';
   import SpectrumModal from './SpectrumModal.svelte';
+  import RacePanel from './race/RacePanel.svelte';
+  import Recordings from './race/Recordings.svelte';
+  import { createDirector } from './lib/director.svelte.js';
+  import { RACING } from './lib/race.js';
   import { createHostFeed } from './lib/hostFeed.svelte.js';
   import { bandGrid, hdzeroUses, channelLabel } from './lib/channels.js';
   import { ANALOG, HDZERO } from './lib/kinds.js';
@@ -28,11 +32,33 @@
   let obsOnly = $state(false);
   let busyRefresh = $state(false);
   let hostArch = $state('');
+  let raceOpen = $state((() => { try { return localStorage.getItem('open58:race-open') !== '0'; } catch { return true; } })());
+  let recOpen = $state(null); // null, or what to open: {} the list, { id, seat, t } a place in a recording
+
+  const race = createDirector({ getFeeds: () => feeds, getChannels: () => channels });
+  function toggleRace() {
+    raceOpen = !raceOpen;
+    try { localStorage.setItem('open58:race-open', raceOpen ? '1' : '0'); } catch {}
+  }
+  // A lap in the recording going on: from two seconds before the gate
+  function reviewLap(seat, lap) {
+    if (race.rec && race.race.startAt) recOpen = { id: race.rec.id, seat, t: Math.max(0, (race.race.startAt - race.rec.t0 + lap.at) / 1000 - 2) };
+  }
+  // On the second screen at once where the browser may place windows; else beside this one, to be dragged over
+  async function openTv() {
+    let at = 'width=1280,height=720';
+    try {
+      const all = window.getScreenDetails ? await window.getScreenDetails() : null;
+      const tv = all?.screens.find((s) => s !== all.currentScreen);
+      if (tv) at = `left=${tv.availLeft},top=${tv.availTop},width=${tv.availWidth},height=${tv.availHeight}`;
+    } catch {}
+    if (!window.open('./?tv=1', 'open58-tv', `popup,${at}`)) race.note = 'The browser blocked the TV window. Allow pop-ups for this page.';
+  }
 
   const totalObsViewers = $derived(feeds.reduce((sum, f) => sum + (f.viewers ?? 0), 0));
 
   $effect(() => {
-    const paused = obsOnly;
+    const paused = obsOnly || recOpen != null; // (nothing behind the recordings needs drawing)
     for (const f of feeds) f.setPreviewPaused(paused);
   });
 
@@ -152,8 +178,13 @@
   }
 
   function onKeydown(e) {
-    if (e.target?.closest?.('input, textarea')) return;
+    if (recOpen || e.target?.closest?.('input, textarea, select') || e.ctrlKey || e.altKey || e.metaKey) return;
     const k = e.key.toLowerCase();
+    // while a race by hand is on, the number keys are its laps
+    if (race.set.source === 'manual' && race.race.status === RACING && /^[1-8]$/.test(k)) {
+      if (!e.repeat) race.lap(Number(k) - 1);
+      return;
+    }
     if (k === 'escape') {
       if (spectrumOpen) spectrumOpen = false;
       else if (obsOpen) obsOpen = false;
@@ -167,6 +198,8 @@
       toggleFullscreen();
     } else if (k === 's') {
       showStats = !showStats;
+    } else if (k === 'r') {
+      toggleRace();
     } else if (k === 'g') {
       soloSlot = -1;
     } else if (['1', '2', '3', '4'].includes(k)) {
@@ -194,6 +227,7 @@
   });
 
   onDestroy(() => {
+    race.destroy();
     for (const f of feeds) f.destroy();
   });
 </script>
@@ -229,6 +263,10 @@
         <button class="tbtn" class:active={showStats} onclick={() => (showStats = !showStats)} title="Toggle stats (S)">
           Stats
         </button>
+        <button class="tbtn" class:active={raceOpen} onclick={toggleRace} title="Race panel (R)">
+          {race.rec ? 'Race · recording' : 'Race'}
+        </button>
+        <button class="tbtn" onclick={() => (recOpen = {})}>Recordings</button>
         <button class="tbtn" class:active={obsOpen || totalObsViewers > 0} onclick={() => openObs(soloSlot >= 0 ? soloSlot : null)} title="Stream to OBS Browser Source">
           OBS{totalObsViewers > 0 ? ` (${totalObsViewers})` : ''}
         </button>
@@ -247,6 +285,7 @@
     <button class="reveal-bar" onclick={() => (headerHidden = false)} title="Show toolbar">Menu</button>
   {/if}
 
+  <div class="work">
   <main
     class="grid"
     class:g1={gridCount === 1}
@@ -285,6 +324,10 @@
       {/if}
     {/if}
   </main>
+  {#if raceOpen && !headerHidden}
+    <RacePanel d={race} {feeds} {channels} onopentv={openTv} onreview={reviewLap} onrecordings={() => (recOpen = {})} onclose={toggleRace} />
+  {/if}
+  </div>
 
   <!-- Pilots assignment drawer (Scan once, assign to any feed 1..4) -->
   {#if pilotsOpen}
@@ -418,6 +461,10 @@
     <ObsModal {feeds} initialSlot={obsInitialSlot} onclose={() => (obsOpen = false)} />
   {/if}
 
+  {#if recOpen}
+    <Recordings open={recOpen.id ? recOpen : null} onclose={() => (recOpen = null)} />
+  {/if}
+
   {#if spectrumOpen}
     <SpectrumModal {feeds} {channels} initialSlot={spectrumInitialSlot} onclose={() => (spectrumOpen = false)} />
   {/if}
@@ -464,7 +511,8 @@
   }
   .reveal-bar:hover { opacity: 1; }
 
-  .grid { flex: 1; min-height: 0; display: grid; gap: 2px; background: var(--void); }
+  .work { flex: 1; min-height: 0; display: flex; }
+  .grid { flex: 1; min-width: 0; min-height: 0; display: grid; gap: 2px; background: var(--void); }
   .grid.g1 { grid-template-columns: 1fr; grid-template-rows: 1fr; }
   .grid.g2 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr; }
   .grid.g4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }

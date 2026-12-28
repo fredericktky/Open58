@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <random>
 #include <thread>
 #include <vector>
@@ -36,10 +37,11 @@ namespace {
 struct Sim {
   std::vector<int16_t> rec;  // I,Q (value << 4)
   std::vector<int16_t> rec_b;  // the second antenna's, the same length, or empty
-  size_t pos = 0;
   double rec_centre = 5770e6;
 };
-Sim *g_sim = nullptr;
+Sim *g_sim = nullptr;  // one recording for every receiver open (open58-host-sim has several)
+int g_sim_users = 0;
+std::mutex g_sim_m;
 bool g_jammed = false;  // KP_SIM_JAM_S has happened
 int g_jam_opens = std::getenv("KP_SIM_JAM_OPENS") ? std::atoi(std::getenv("KP_SIM_JAM_OPENS")) : 0;  // still to jam
 }  // namespace
@@ -64,6 +66,8 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int, const std::str
   if (!f) throw std::runtime_error("KP_SIM_FILE not set");
   FILE *fp = std::fopen(f, "rb");
   if (!fp) throw std::runtime_error(std::string("cannot open ") + f);
+  std::lock_guard<std::mutex> gl(g_sim_m);
+  if (g_sim_users++ == 0) {
   g_sim = new Sim;
   std::fseek(fp, 0, SEEK_END);
   const long bytes = std::min<long>(std::ftell(fp), 40000000L * 4 * 3);  // up to 3 s
@@ -79,6 +83,9 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int, const std::str
     std::fclose(fb);
   }
   if (const char *c = std::getenv("KP_SIM_CENTRE")) g_sim->rec_centre = std::atof(c);
+  } else {
+    std::fclose(fp);
+  }
   _set = initial;
   _caps = {};
   _caps.pid = pid;
@@ -92,7 +99,10 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int, const std::str
 
 void Receiver::close() {
   stop();
+  if (!_open) return;
   _open = false;
+  std::lock_guard<std::mutex> gl(g_sim_m);
+  if (--g_sim_users > 0) return;
   delete g_sim;
   g_sim = nullptr;
 }
@@ -139,6 +149,7 @@ void Receiver::worker() {
   const size_t N = Stream8822b::kBankSamples;
   std::vector<uint8_t> bank(N * 8);
   uint64_t seq = 0;
+  size_t pos = 0;
   double ph = 0;
   auto t_next = std::chrono::steady_clock::now();
   RxSettings s;
@@ -194,8 +205,8 @@ void Receiver::worker() {
     for (size_t i = 0; i < N; i++) {
       float re = 0, im = 0, re_b = 0, im_b = 0;
       for (int k = 0; k < dec; k++) {
-        const size_t p = g_sim->pos;
-        g_sim->pos = (g_sim->pos + 2) % g_sim->rec.size();
+        const size_t p = pos;
+        pos = (pos + 2) % g_sim->rec.size();
         if (visible) {
           const std::complex<float> x(g_sim->rec[p] / 16.f, g_sim->rec[p + 1] / 16.f);
           const auto y = x * lo;

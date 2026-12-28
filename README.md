@@ -129,6 +129,14 @@ the browser cannot, and watches several adapters at once.
    served by the app on your own PC: the browser only shows the picture, it doesn't talk to the adapter.
 4. Hit **Scan**, or tune a channel by hand.
 
+### Race day
+
+The Windows app can run a drone race from one laptop, without OBS: it **records every pilot**, plays the races back in step, shows live
+video, laps and results **on a TV**, and follows a **[RotorHazard](https://github.com/RotorHazard/RotorHazard)** timer or times laps by hand.
+See [Race day with Open58](docs/RACE-DAY.md).
+
+New, and **tested only with simulated adapters and simulated timing** so far, not yet at a real race.
+
 ### More detail
 
 - **Build it yourself:** run `scripts/build-windows.sh` (and `scripts/build-windows-avx2.sh` for the

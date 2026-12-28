@@ -3,6 +3,8 @@ import './theme.css';
 import App from './App.svelte';
 import HostView from './HostView.svelte';
 import ObsView from './ObsView.svelte';
+import TvView from './race/TvView.svelte';
+import ResultsView from './race/ResultsView.svelte';
 
 async function boot() {
   const q = new URLSearchParams(location.search);
@@ -17,7 +19,8 @@ async function boot() {
       }
     } catch {}
   }
-  const Root = useHost ? (q.has('obs') ? ObsView : HostView) : App;
+  // (the results page comes from the host's own door for the network, where only that page works)
+  const Root = q.has('results') ? ResultsView : useHost ? (q.has('tv') ? TvView : q.has('obs') ? ObsView : HostView) : App;
   mount(Root, { target: document.getElementById('app') });
 }
 

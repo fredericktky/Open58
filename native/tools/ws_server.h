@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -141,6 +142,7 @@ struct HttpRequest {
   std::string path;   // decoded path without query
   std::string query;  // raw query after '?'
   std::map<std::string, std::string> headers; // lowercased header names
+  std::string body;   // what came with the head; read_http_body() gets the rest
 };
 
 inline std::string lower_ascii(std::string s) {
@@ -242,7 +244,37 @@ inline bool read_http_request(Socket s, HttpRequest &req) {
     }
     pos = next + 2;
   }
+  req.body = buf.substr(end_pos + 4);
   return true;
+}
+
+// The rest of the request's body, by its Content-Length.
+inline bool read_http_body(Socket s, HttpRequest &req, size_t max) {
+  const auto it = req.headers.find("content-length");
+  const size_t want = it == req.headers.end() ? 0 : static_cast<size_t>(std::strtoull(it->second.c_str(), nullptr, 10));
+  if (want > max) return false;
+  const size_t have = std::min(req.body.size(), want);
+  req.body.resize(want);
+  return have == want || recv_exact(s, req.body.data() + have, want - have);
+}
+
+// "bytes=a-b", "bytes=a-" or "bytes=-n" of a file of `size` bytes, as first and last byte.
+inline bool parse_range(const std::string &h, uint64_t size, uint64_t &a, uint64_t &b) {
+  if (h.compare(0, 6, "bytes=") != 0 || size == 0) return false;
+  const std::string r = trim_ascii(h.substr(6));
+  const size_t dash = r.find('-');
+  if (dash == std::string::npos || r.find_first_not_of("0123456789-") != std::string::npos || r.size() < 2) return false;
+  const std::string x = r.substr(0, dash), y = r.substr(dash + 1);
+  if (x.empty()) {
+    const uint64_t n = std::strtoull(y.c_str(), nullptr, 10);
+    if (n == 0) return false;
+    a = n >= size ? 0 : size - n;
+    b = size - 1;
+    return true;
+  }
+  a = std::strtoull(x.c_str(), nullptr, 10);
+  b = y.empty() ? size - 1 : std::min<uint64_t>(std::strtoull(y.c_str(), nullptr, 10), size - 1);
+  return a < size && a <= b;
 }
 
 inline void send_http(Socket s, int status, const char *status_text, const char *content_type, const void *body,

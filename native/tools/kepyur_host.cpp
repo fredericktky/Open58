@@ -6,10 +6,14 @@
 //   GET /api/sessions              active adapter sessions (JSON array, for OBS / read-only viewers)
 //   WS  /ws/adapter?bus=N&port=P   one kp::Radio per connection (same text commands as web/kepyur_web.cpp;
 //                                  binary frames = 16-byte header + opaque RGBA pixels, paced by "ack")
+//   WS  /ws/race                   the race's message board (race/race_bus.h) and the RotorHazard connection
+//   WS  /ws/stream                 a live stream's video, on to ffmpeg (race/stream_out.h)
+//   GET /api/rec, /api/rec/list    recordings going on / on disk; POST start, stop, delete, reveal; PUT /api/rec/race
+//   GET /rec/ID/FILE               a recording's file, any part of it (Range)
 //   WS  /ws/view?bus=N&port=P      read-only viewer mirroring an active adapter session (also accepts slot=N or id=N:P)
 //
 // Usage:
-//   kepyur-host [--port 8080] [--site build/web/site] [--open]
+//   kepyur-host [--port 8080] [--site build/web/site] [--open] [--rec-dir DIR]
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -34,6 +38,11 @@
 #include "radio.h"
 #include "spectrum.h"
 #include "ws_server.h"
+// (after the radio's: these bring in windows.h, whose macros its headers do not take)
+#include "race/race_bus.h"
+#include "race/rec_store.h"
+#include "race/rh_client.h"
+#include "race/stream_out.h"
 
 #ifdef _WIN32
 #include <mstcpip.h>
@@ -61,6 +70,9 @@ std::atomic<bool> g_stop{false};
 kp::ws::Socket g_listen_sock = kp::ws::kInvalidSocket;
 // Serialize USB 2 -> USB 3 switches so two feeds connecting at once never race on re-enumeration.
 std::mutex g_usb3_mutex;
+kp::RecStore g_rec;
+kp::RaceBus g_bus;
+kp::RhClient g_rh{g_bus};
 
 int64_t epoch_ms() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
@@ -97,6 +109,8 @@ const char *mime_type(const fs::path &p) {
   if (ext == ".ttf") return "font/ttf";
   if (ext == ".woff2") return "font/woff2";
   if (ext == ".wasm") return "application/wasm";
+  if (ext == ".mp4") return "video/mp4";
+  if (ext == ".jsonl") return "text/plain; charset=utf-8";
   if (ext == ".webmanifest") return "application/manifest+json";
   return "application/octet-stream";
 }
@@ -188,6 +202,7 @@ constexpr const char *kBuildArch = "SSE2";
 constexpr size_t kWsHeadroom = kp::ws::Connection::kFrameHeadroom;
 constexpr size_t kKpfrHeader = 16;
 constexpr size_t kKpstHeader = 20;
+constexpr size_t kMaxPool = 32;  // frames in use at once: a recording's queue (20), the senders', the viewers'
 
 struct FramePacket {
   std::vector<uint8_t> bytes;
@@ -465,6 +480,19 @@ private:
   // Called on Radio's decoder thread: write strips into an exclusively-owned staging buffer, pre-frame the
   // WebSocket binary header once when the frame finishes, then publish as an immutable shared_ptr to both
   // the main sender and any attached read-only OBS viewers (zero extra copies).
+  // A frame buffer nobody holds any more, or a new one. (Decoder thread only: others only ever let go of one.)
+  static std::shared_ptr<FramePacket> take_packet(std::vector<std::shared_ptr<FramePacket>> &pool) {
+    for (const auto &p : pool) {
+      if (p.use_count() == 1) {
+        std::atomic_thread_fence(std::memory_order_acquire);
+        return p;
+      }
+    }
+    auto p = std::make_shared<FramePacket>();
+    if (pool.size() < kMaxPool) pool.push_back(p);
+    return p;
+  }
+
   void on_frame(const kp::Frame &f) {
     if (_stop || g_stop) return;
     if (f.width <= 0 || f.height <= 0) return;
@@ -474,8 +502,16 @@ private:
 
     const size_t rowb = static_cast<size_t>(f.width) * 4;
 
+    const bool rec = g_rec.wants(_slot);
     if (_low_latency.load(std::memory_order_relaxed)) {
-      if (!_staging || _staging.use_count() > 1) _staging = std::make_shared<FramePacket>();
+      if (rec && y1 >= f.height) {  // recordings take whole pictures
+        auto whole = take_packet(_rec_pool);
+        whole->bytes.resize(rowb * static_cast<size_t>(f.height));
+        std::memcpy(whole->bytes.data(), f.data, whole->bytes.size());
+        const uint8_t *px = whole->bytes.data();
+        g_rec.frame(_slot, std::move(whole), px, f.width, f.height);
+      }
+      if (!_staging) _staging = take_packet(_pool);
       const size_t strip_bytes = rowb * static_cast<size_t>(y1 - y0);
       const size_t payload_len = kKpstHeader + strip_bytes;
       const size_t total = kWsHeadroom + payload_len;
@@ -505,11 +541,7 @@ private:
       {
         std::lock_guard<std::mutex> l(_fm);
         if (_pending) _skipped++;
-        if (_recycle && _recycle.use_count() == 1) {
-          _staging = std::move(_recycle);
-        } else {
-          _staging.reset();
-        }
+        _staging.reset();
         _pending = ready;
       }
       _fcv.notify_one();
@@ -520,7 +552,7 @@ private:
       return;
     }
 
-    if (!_staging || _staging.use_count() > 1) _staging = std::make_shared<FramePacket>();
+    if (!_staging) _staging = take_packet(_pool);
 
     const size_t pic_bytes = rowb * static_cast<size_t>(f.height);
     const size_t payload_len = kKpfrHeader + pic_bytes;
@@ -549,15 +581,11 @@ private:
     {
       std::lock_guard<std::mutex> l(_fm);
       if (_pending) _skipped++;
-      // Recycle a previously consumed buffer when no viewer holds it, avoiding allocations in the common case.
-      if (_recycle && _recycle.use_count() == 1) {
-        _staging = std::move(_recycle);
-      } else {
-        _staging.reset();
-      }
+      _staging.reset();
       _pending = ready;
     }
     _fcv.notify_one();
+    if (rec) g_rec.frame(_slot, ready, ready->bytes.data() + kWsHeadroom + kKpfrHeader, f.width, f.height);
 
     if (_hub->viewer_count.load(std::memory_order_relaxed) > 0) {
       _hub->publish_frame(ready);
@@ -582,17 +610,13 @@ private:
         break;
       }
       _sent++;
-      // Return buffer to _recycle if we were the sole remaining owner (0 viewers).
-      if (pkt.use_count() == 1) {
-        std::lock_guard<std::mutex> l(_fm);
-        if (!_recycle) _recycle = std::const_pointer_cast<FramePacket>(std::move(pkt));
-      }
     }
   }
 
   void status_loop() {
     uint32_t last_osd = 0;
     uint32_t last_spec = 0;
+    std::string last_osd_json;
     kp::SpectrumFrame sf;
     int tick = 0;
     while (!_stop && !g_stop) {
@@ -630,16 +654,22 @@ private:
             for (int c = 0; c < o.cols; c++) j += (r || c ? "," : "") + std::to_string(o.cell[r][c]);
           j += "]}";
           _hub->publish_osd(j);
+          last_osd_json = j;
           if (!_conn.send_text(j)) { _stop = true; break; }
         }
       }
 #endif
+      const bool rec = g_rec.wants(_slot);
+      if (rec && !last_osd_json.empty()) g_rec.osd(_slot, last_osd_json);  // (it leaves out what has not changed)
       if (++tick % 5 == 0 && _radio) {
+        const std::string radio_st = _radio->status_json();
+        if (rec) g_rec.aspect(_slot, radio_st.find("\"aspect\":\"16:9\"") != std::string::npos);
         const std::string j = "{\"ev\":\"status\",\"t\":" + std::to_string(epoch_ms()) +
                               ",\"sent\":" + std::to_string(_sent.load()) +
                               ",\"skipped\":" + std::to_string(_skipped.load()) +
                               ",\"viewers\":" + std::to_string(_hub->viewer_count.load()) +
-                              ",\"st\":" + _radio->status_json() + "}";
+                              ",\"rec\":" + (rec ? "true" : "false") +
+                              ",\"st\":" + radio_st + "}";
         _hub->publish_status(j);
         if (!_conn.send_text(j)) { _stop = true; break; }
       }
@@ -800,10 +830,10 @@ private:
   std::deque<std::string> _cmds;
 
   std::shared_ptr<FramePacket> _staging;  // decoder thread only
+  std::vector<std::shared_ptr<FramePacket>> _pool, _rec_pool;  // decoder thread only
   std::mutex _fm;
   std::condition_variable _fcv;
   std::shared_ptr<const FramePacket> _pending;
-  std::shared_ptr<FramePacket> _recycle;
   bool _ack_ready = true;
   std::atomic<uint64_t> _sent{0}, _skipped{0};
 };
@@ -919,6 +949,283 @@ bool is_allowed_ws_origin(const std::string &origin, int bound_port) {
   return origin == "http://127.0.0.1:" + p || origin == "http://localhost:" + p;
 }
 
+// One of the race's pages. Its messages go out on a thread of their own, so a phone that stops reading holds up
+// nobody else.
+void run_race_socket(kp::ws::Socket s, const kp::ws::HttpRequest &req, bool read_only) {
+  kp::ws::Connection conn(s);
+  if (!conn.upgrade(req)) return;
+  auto me = g_bus.join(read_only);
+  std::thread out([&] {
+    for (;;) {
+      std::string m;
+      {
+        std::unique_lock<std::mutex> l(me->m);
+        me->cv.wait(l, [&] { return me->stop || !me->q.empty(); });
+        if (me->stop) break;
+        m = std::move(me->q.front());
+        me->q.pop_front();
+      }
+      if (!conn.send_text(m)) break;
+    }
+    conn.close();
+  });
+  std::string msg;
+  bool bin = false;
+  while (!g_stop && conn.recv_message(msg, &bin)) {
+    if (bin || read_only) continue;
+    if (!g_bus.post(msg, me.get())) g_rh.command(msg);
+  }
+  g_bus.leave(me);
+  out.join();
+}
+
+void run_stream_socket(kp::ws::Socket s, const kp::ws::HttpRequest &req) {
+  kp::ws::Connection conn(s);
+  if (!conn.upgrade(req)) return;
+  kp::StreamOut out;
+  std::string msg, err;
+  bool bin = false;
+  const auto say = [&](const char *state, const std::string &text) {
+    conn.send_text(std::string("{\"state\":\"") + state + "\",\"text\":" + jstr(text) + "}");
+  };
+  if (!conn.recv_message(msg, &bin) || bin || msg.compare(0, 6, "start ") != 0) return;
+  if (!out.start(msg.substr(6), err)) {
+    say("error", err);
+    return;
+  }
+  say("on", "");
+  while (!g_stop && conn.recv_message(msg, &bin)) {
+    if (!bin) break;  // "stop"
+    if (!out.write(msg)) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(200));
+      const std::string w = out.last_words();
+      say("error", w.empty() ? "the streaming service closed the connection" : w);
+      break;
+    }
+  }
+  out.stop();
+}
+
+void reply_json(kp::ws::Socket s, int status, const std::string &body) {
+  kp::ws::send_http_text(s, status, status == 200 ? "OK" : "Error", "application/json", body);
+}
+void reply_done(kp::ws::Socket s, bool ok, const std::string &err) {
+  reply_json(s, ok ? 200 : 409, ok ? "{\"ok\":true}" : "{\"ok\":false,\"error\":" + jstr(err) + "}");
+}
+
+// A file, or the part of it the player asks for ("Range: bytes=a-b"). A recording still going on is served at the
+// length it has now, or at "?upto=N": a player that asks for its parts one by one gives up on a file whose length
+// changes meanwhile, so the page keeps to the length it found first.
+void serve_recording(kp::ws::Socket s, const kp::ws::HttpRequest &req) {
+  const size_t sl = req.path.find('/', 5);
+  const fs::path p = sl == std::string::npos ? fs::path() : g_rec.file_path(req.path.substr(5, sl - 5), req.path.substr(sl + 1));
+  std::error_code ec;
+  std::ifstream in;
+  uint64_t size = 0;
+  bool found = false;
+  if (!p.empty() && fs::is_regular_file(p, ec)) {
+    in.open(p, std::ios::binary);
+    in.seekg(0, std::ios::end);
+    found = in.good();
+    size = found ? static_cast<uint64_t>(in.tellg()) : 0;
+  }
+  if (!found) {
+    kp::ws::send_http_text(s, 404, "Not Found", "text/plain", "not found");
+    return;
+  }
+  if (req.query.compare(0, 5, "upto=") == 0) size = std::min<uint64_t>(size, std::strtoull(req.query.c_str() + 5, nullptr, 10));
+  uint64_t a = 0, b = size ? size - 1 : 0;
+  bool part = false;
+  if (auto it = req.headers.find("range"); it != req.headers.end()) {
+    if (!kp::ws::parse_range(it->second, size, a, b)) {
+      kp::ws::send_http(s, 416, "Range Not Satisfiable", "text/plain", nullptr, 0,
+                        "Content-Range: bytes */" + std::to_string(size) + "\r\n");
+      return;
+    }
+    part = true;
+  }
+  const uint64_t len = size ? b - a + 1 : 0;
+  std::string h = std::string("HTTP/1.1 ") + (part ? "206 Partial Content" : "200 OK") + "\r\nContent-Type: " +
+                  mime_type(p) + "\r\nContent-Length: " + std::to_string(len) +
+                  "\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nConnection: close\r\n";
+  if (part) h += "Content-Range: bytes " + std::to_string(a) + "-" + std::to_string(b) + "/" + std::to_string(size) + "\r\n";
+  if (req.query == "download")
+    h += "Content-Disposition: attachment; filename=\"" + p.parent_path().filename().string() + "_" + p.filename().string() + "\"\r\n";
+  h += "\r\n";
+  if (!kp::ws::send_all(s, h.data(), h.size())) return;
+  in.seekg(static_cast<std::streamoff>(a));
+  std::vector<char> buf(256 << 10);
+  for (uint64_t left = len; left > 0;) {
+    in.read(buf.data(), static_cast<std::streamsize>(std::min<uint64_t>(left, buf.size())));
+    const auto n = in.gcount();
+    if (n <= 0 || !kp::ws::send_all(s, buf.data(), static_cast<size_t>(n))) return;
+    left -= static_cast<uint64_t>(n);
+  }
+}
+
+// The results page for phones on the same network: a second, read-only door (static files and the public topics),
+// open only while asked for.
+class LanDoor {
+public:
+  bool open(int port, const fs::path &site, bool prefer_disk) {
+    std::lock_guard<std::mutex> l(_m);
+    if (_s != kp::ws::kInvalidSocket) return true;
+    for (int p = port; p < port + 10; p++) {
+      kp::ws::Socket s = ::socket(AF_INET, SOCK_STREAM, 0);
+      if (s == kp::ws::kInvalidSocket) return false;
+#ifdef _WIN32
+      int one = 1;
+      setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char *>(&one), sizeof one);
+#endif
+      sockaddr_in a{};
+      a.sin_family = AF_INET;
+      a.sin_port = htons(static_cast<uint16_t>(p));
+      a.sin_addr.s_addr = htonl(INADDR_ANY);
+      if (::bind(s, reinterpret_cast<sockaddr *>(&a), sizeof a) != 0 || ::listen(s, 32) != 0) {
+        kp::ws::close_socket(s);
+        continue;
+      }
+      _s = s;
+      _port = p;
+      std::thread([s, site, prefer_disk] {
+        for (;;) {
+          kp::ws::Socket c = ::accept(s, nullptr, nullptr);
+          if (c == kp::ws::kInvalidSocket) break;
+          if (_clients >= 200) {
+            kp::ws::close_socket(c);
+            continue;
+          }
+          _clients++;
+          std::thread([c, site, prefer_disk] {
+            serve(c, site, prefer_disk);
+            _clients--;
+          }).detach();
+        }
+      }).detach();
+      return true;
+    }
+    return false;
+  }
+  void close() {
+    std::lock_guard<std::mutex> l(_m);
+    if (_s == kp::ws::kInvalidSocket) return;
+    kp::ws::close_socket(_s);
+    _s = kp::ws::kInvalidSocket;
+    g_bus.stop_all(true);
+  }
+  std::string json() {
+    std::lock_guard<std::mutex> l(_m);
+    std::string o = "{\"on\":" + std::string(_s != kp::ws::kInvalidSocket ? "true" : "false") + ",\"urls\":[";
+    if (_s != kp::ws::kInvalidSocket) {
+      char name[256] = {};
+      addrinfo h{}, *res = nullptr;
+      h.ai_family = AF_INET;
+      h.ai_socktype = SOCK_STREAM;
+      if (::gethostname(name, sizeof name - 1) == 0 && ::getaddrinfo(name, nullptr, &h, &res) == 0) {
+        bool first = true;
+        for (addrinfo *a = res; a; a = a->ai_next) {
+          char ip[64] = {};
+          ::inet_ntop(AF_INET, &reinterpret_cast<sockaddr_in *>(a->ai_addr)->sin_addr, ip, sizeof ip);
+          if (std::string(ip).compare(0, 4, "127.") == 0) continue;
+          o += std::string(first ? "" : ",") + "\"http://" + ip + ":" + std::to_string(_port) + "\"";
+          first = false;
+        }
+        ::freeaddrinfo(res);
+      }
+    }
+    return o + "]}";
+  }
+
+private:
+  static void serve(kp::ws::Socket s, const fs::path &site, bool prefer_disk) {
+#ifdef _WIN32
+    const DWORD t = 15000;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char *>(&t), sizeof t);
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char *>(&t), sizeof t);
+#endif
+    kp::ws::HttpRequest req;
+    if (!kp::ws::read_http_request(s, req) || req.method != "GET") {
+      kp::ws::close_socket(s);
+      return;
+    }
+    if (req.path == "/ws/race") {
+#ifdef _WIN32
+      const DWORD forever = 0;  // (it only listens: nothing to receive is no fault)
+      setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char *>(&forever), sizeof forever);
+#endif
+      run_race_socket(s, req, /*read_only=*/true);  // closes it
+      return;
+    }
+    if (req.path == "/" && req.query != "results")
+      kp::ws::send_http(s, 302, "Found", "text/plain", nullptr, 0, "Location: /?results\r\n");
+    else if (req.path.compare(0, 5, "/api/") == 0 || req.path.compare(0, 5, "/rec/") == 0)
+      kp::ws::send_http_text(s, 404, "Not Found", "text/plain", "not found");
+    else
+      serve_static_file(s, site, req.path, prefer_disk);
+    kp::ws::close_socket(s);
+  }
+  std::mutex _m;
+  kp::ws::Socket _s = kp::ws::kInvalidSocket;
+  int _port = 0;
+  static inline std::atomic<int> _clients{0};
+};
+LanDoor g_lan;
+
+// "0:Ann,2:Bob" (each name URL-encoded once more, so it may hold any character)
+std::vector<kp::RecStore::FeedReq> parse_feeds(const std::string &s) {
+  std::vector<kp::RecStore::FeedReq> out;
+  std::istringstream in(s);
+  for (std::string part; std::getline(in, part, ',');) {
+    const size_t c = part.find(':');
+    if (part.empty() || !std::isdigit(static_cast<unsigned char>(part[0]))) continue;
+    out.push_back({std::atoi(part.c_str()), c == std::string::npos ? "" : kp::ws::url_decode(part.substr(c + 1))});
+  }
+  return out;
+}
+
+// The race's requests; false if the path is none of them. Anything that changes something is a POST or PUT, and only
+// from our own page (the caller has checked its origin).
+bool handle_race_api(kp::ws::Socket s, kp::ws::HttpRequest &req, const fs::path &site, int port, bool prefer_disk) {
+  const bool get = req.method == "GET";
+  if (get && req.path.compare(0, 5, "/rec/") == 0) return serve_recording(s, req), true;
+  if (get && req.path == "/api/rec") return reply_json(s, 200, g_rec.active_json()), true;
+  if (get && req.path == "/api/rec/list") return reply_json(s, 200, g_rec.list_json()), true;
+  if (get && req.path == "/api/lan") return reply_json(s, 200, g_lan.json()), true;
+  if (get && req.path == "/api/stream") {
+    return reply_json(s, 200, std::string("{\"ffmpeg\":") + (kp::find_ffmpeg().empty() ? "false" : "true") + "}"), true;
+  }
+  if (req.path.compare(0, 9, "/api/rec/") != 0 && req.path != "/api/lan") return false;
+  if (req.method != "POST" && req.method != "PUT") return reply_done(s, false, "wrong method"), true;
+  if (!kp::ws::read_http_body(s, req, 8u << 20)) return reply_done(s, false, "bad request"), true;
+  auto q = kp::ws::parse_query(req.query);
+  std::string err;
+  if (req.path == "/api/lan") {
+    if (q["on"] == "1") {
+      if (!g_lan.open(port + 100, site, prefer_disk)) return reply_done(s, false, "no free port"), true;
+    } else {
+      g_lan.close();
+    }
+    return reply_json(s, 200, g_lan.json()), true;
+  }
+  if (req.path == "/api/rec/start") {
+    const double quality = std::clamp(std::atof(q["quality"].c_str()), 0.0, 1.0);
+    const auto r = g_rec.start(q["title"], parse_feeds(q["feeds"]), quality > 0 ? quality : 0.15, req.body);
+    if (!r.ok) return reply_done(s, false, r.text), true;
+    return reply_json(s, 200, "{\"ok\":true,\"id\":" + jstr(r.text) + ",\"t0\":" + std::to_string(r.t0_ms) + "}"), true;
+  }
+  if (req.path == "/api/rec/stop") return reply_done(s, g_rec.stop(q["id"]), "nothing is being recorded"), true;
+  if (req.path == "/api/rec/race") {
+    const bool ok = g_rec.set_race(q["id"], req.body, err);
+    return reply_done(s, ok, err), true;
+  }
+  if (req.path == "/api/rec/delete") {
+    const bool ok = g_rec.remove(q["id"], err);
+    return reply_done(s, ok, err), true;
+  }
+  if (req.path == "/api/rec/reveal") return reply_done(s, g_rec.reveal(q["id"]), "no such folder"), true;
+  return reply_done(s, false, "unknown request"), true;
+}
+
 void handle_client(kp::ws::Socket s, fs::path site_root, int bound_port, bool prefer_disk) {
   kp::ws::HttpRequest req;
   if (!kp::ws::read_http_request(s, req)) {
@@ -928,6 +1235,26 @@ void handle_client(kp::ws::Socket s, fs::path site_root, int bound_port, bool pr
 
   auto up_it = req.headers.find("upgrade");
   const bool is_ws = up_it != req.headers.end() && kp::ws::lower_ascii(up_it->second) == "websocket";
+
+  const bool race_ws = is_ws && (req.path == "/ws/race" || req.path == "/ws/stream");
+  const bool changes = req.method != "GET" && req.method != "HEAD";
+  if (race_ws || changes) {
+    const auto o = req.headers.find("origin");
+    if (!is_allowed_ws_origin(o != req.headers.end() ? o->second : "", bound_port)) {
+      kp::ws::send_http_text(s, 403, "Forbidden", "text/plain", "forbidden origin");
+      kp::ws::close_socket(s);
+      return;
+    }
+  }
+  if (race_ws) {
+    if (req.path == "/ws/race") run_race_socket(s, req, /*read_only=*/false);
+    else run_stream_socket(s, req);
+    return;
+  }
+  if (!is_ws && handle_race_api(s, req, site_root, bound_port, prefer_disk)) {
+    kp::ws::close_socket(s);
+    return;
+  }
 
   if (is_ws && (req.path == "/ws/adapter" || req.path == "/ws/view")) {
     const auto orig_it = req.headers.find("origin");
@@ -1000,6 +1327,15 @@ void handle_client(kp::ws::Socket s, fs::path site_root, int bound_port, bool pr
   kp::ws::close_socket(s);
 }
 
+#ifdef _WIN32
+// The console window closed, or Windows shutting down: a few seconds to close the recordings' files.
+BOOL WINAPI on_console(DWORD what) {
+  if (what != CTRL_CLOSE_EVENT && what != CTRL_LOGOFF_EVENT && what != CTRL_SHUTDOWN_EVENT) return FALSE;
+  g_rec.stop("");
+  return TRUE;
+}
+#endif
+
 void on_signal(int) {
   g_stop = true;
   if (g_listen_sock != kp::ws::kInvalidSocket) {
@@ -1020,16 +1356,18 @@ int main(int argc, char **argv) {
   bool open_browser = false;
 #endif
   fs::path site_root = default_site_dir(argc > 0 ? argv[0] : nullptr);
+  fs::path rec_dir = kp::default_rec_dir();
 
   for (int i = 1; i < argc; i++) {
     const std::string k = argv[i];
     if (k == "--port" && i + 1 < argc) { port = std::atoi(argv[++i]); port_explicit = true; }
     else if (k == "--site" && i + 1 < argc) { site_root = fs::path(argv[++i]); site_explicit = true; }
+    else if (k == "--rec-dir" && i + 1 < argc) rec_dir = fs::path(argv[++i]);
     else if (k == "--open") open_browser = true;
     else if (k == "--no-open") open_browser = false;
     else if (k == "-v") kp::set_log_debug(true);
     else {
-      std::fprintf(stderr, "usage: open58-host [--port 8080] [--site DIR] [--open] [--no-open] [-v]\n");
+      std::fprintf(stderr, "usage: open58-host [--port 8080] [--site DIR] [--rec-dir DIR] [--open] [--no-open] [-v]\n");
       return 2;
     }
   }
@@ -1045,6 +1383,10 @@ int main(int argc, char **argv) {
 
   std::signal(SIGINT, on_signal);
   std::signal(SIGTERM, on_signal);
+#ifdef _WIN32
+  SetConsoleCtrlHandler(on_console, TRUE);
+#endif
+  g_rec.set_dir(fs::absolute(rec_dir, ec));
 #ifdef SIGPIPE
   std::signal(SIGPIPE, SIG_IGN);
 #endif
@@ -1054,30 +1396,40 @@ int main(int argc, char **argv) {
   int bound_port = -1;
   for (int attempt = 0; attempt < max_tries; attempt++) {
     const int try_port = port + attempt;
-    kp::ws::Socket s = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (s == kp::ws::kInvalidSocket) {
-      std::fprintf(stderr, "open58-host: socket() failed\n");
-      return 1;
-    }
-    int one = 1;
+    // First as the port's only owner. After a crash that fails for some two minutes, as long as Windows remembers the
+    // connections there were; asked for plainly, the port is free (and still refused while another program has it).
+    // A race goes on at the same address then: what the page remembers belongs to the address.
+    for (const bool only : {true, false}) {
+      kp::ws::Socket s = ::socket(AF_INET, SOCK_STREAM, 0);
+      if (s == kp::ws::kInvalidSocket) {
+        std::fprintf(stderr, "open58-host: socket() failed\n");
+        return 1;
+      }
+      int one = 1;
 #ifdef _WIN32
-    setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char *>(&one), sizeof one);
-    int fast_path = 1;
-    DWORD ignored_bytes = 0;
-    WSAIoctl(s, SIO_LOOPBACK_FAST_PATH, &fast_path, sizeof fast_path, nullptr, 0, &ignored_bytes, nullptr, nullptr);
+      if (only) setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char *>(&one), sizeof one);
+      int fast_path = 1;
+      DWORD ignored_bytes = 0;
+      WSAIoctl(s, SIO_LOOPBACK_FAST_PATH, &fast_path, sizeof fast_path, nullptr, 0, &ignored_bytes, nullptr, nullptr);
 #else
-    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&one), sizeof one);
+      if (!only) {
+        kp::ws::close_socket(s);
+        break;
+      }
+      setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&one), sizeof one);
 #endif
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(static_cast<uint16_t>(try_port));
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (::bind(s, reinterpret_cast<sockaddr *>(&addr), sizeof addr) == 0 && ::listen(s, 16) == 0) {
-      srv = s;
-      bound_port = try_port;
-      break;
+      sockaddr_in addr{};
+      addr.sin_family = AF_INET;
+      addr.sin_port = htons(static_cast<uint16_t>(try_port));
+      addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+      if (::bind(s, reinterpret_cast<sockaddr *>(&addr), sizeof addr) == 0 && ::listen(s, 16) == 0) {
+        srv = s;
+        bound_port = try_port;
+        break;
+      }
+      kp::ws::close_socket(s);
     }
-    kp::ws::close_socket(s);
+    if (srv != kp::ws::kInvalidSocket) break;
   }
   if (srv == kp::ws::kInvalidSocket) {
     std::fprintf(stderr, "open58-host: cannot bind 127.0.0.1:%d%s (port already in use?)\n", port,
@@ -1124,5 +1476,9 @@ int main(int argc, char **argv) {
     kp::ws::close_socket(g_listen_sock);
     g_listen_sock = kp::ws::kInvalidSocket;
   }
+  g_rec.stop("");
+  g_lan.close();
+  g_bus.stop_all(false);
+  g_rh.close();
   return 0;
 }

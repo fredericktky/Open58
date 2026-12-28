@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+**Race day on one laptop (Windows), without OBS** ([how to](docs/RACE-DAY.md)). Tested with simulated adapters and RotorHazard's simulated
+timing only, not yet at a real race.
+
+- **Recording:** one MP4 per pilot, encoded by the graphics chip, with the HDZero OSD kept beside it. Every race by itself, or by hand.
+- **Playback:** all pilots in step, slow motion, single frames, jumps to laps, and clips with names, OSD and race clock.
+- **Race panel:** pilots, heats, channels and laps by hand, or from a RotorHazard timer, which it can also start and stop.
+- **TV window:** next heat, live race, results, standings, and replays of the last seconds.
+- **Results on phones** over the event's Wi-Fi (off until turned on, read-only) and **live streaming** by RTMP (needs ffmpeg).
+
 ## v0.2.0 — 2026-12-28
 
 **Clear HDZero video with a MediaTek MT7921AU adapter.** On R5, next to an RTL8812BU on the same VTX, its picture was
