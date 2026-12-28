@@ -261,6 +261,7 @@ private:
   int _paths = 1;                       // what the adapter has
   double _scan_boost = 0;               // RxBackend::scan_boost_db
   bool _analog_at_40 = false;           // RxBackend::analog_at_40
+  bool _clean_centre = false;            // RxBackend::clean_centre
   std::atomic<double> _beside{0};       // tune(): the carrier from the frequency the chip was asked for (Hz)
   std::atomic<int> _ants{1};            // antennas the watch listens to (DSP thread writes)
   std::atomic<int> _ant_active{-1};     // Best: the antenna receiving now (DSP thread writes); -1: not a Best watch

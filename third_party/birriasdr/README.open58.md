@@ -15,6 +15,9 @@ Changed here, each marked "Open58" in the code:
 - `src/chips/mt7921_capture.c`: the chip's Wi-Fi packet detector off. It blanked the samples for up to 1.2 us at a time
   (dashes and streaks in analog video). The two settings are from
   [BirriaSDR-research](https://github.com/Tangy-Soup/BirriaSDR-research).
+- USB packets of 16256 bytes, not 8192, and the ring in the chip cut to a whole number of them (`firmware/iq_stream.S`,
+  `src/chips/mt7921_image.h` assembled from it, `mt7921_capture.c`, `src/internal.h`, `stream.c`, `device.c`): at 80 MS/s the
+  smaller ones were about 1 % too slow, with a gap 10 times a second.
 - `birriasdr_open_fd` (`include/birriasdr.h`, `src/device.c`, `src/usb.c`): a device Android has already opened.
 - `src/usb_stream.c`: the USB event thread at the highest priority, on Windows and Android.
 

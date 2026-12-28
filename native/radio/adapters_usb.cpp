@@ -7,6 +7,9 @@
 #include <thread>
 
 #include "log.h"
+#if KP_MT7921
+#include "mt7921_split.h"
+#endif
 #include "session.h"
 
 #ifndef KP_MT7921
@@ -79,6 +82,14 @@ std::vector<AdapterInfo> list_adapters(std::string *error) {
     a.superspeed = ss;
     a.speed_name = speed_label(speed, ss);
     a.model = adapter_model_name(dd.idVendor, dd.idProduct);
+#if KP_MT7921
+    if (mtk && mt7921_split_on()) {  // two receivers in one
+      const std::string port = a.port;
+      a.port = port + "a", a.model = "MT7921AU, first channel";
+      out.push_back(a);
+      a.port = port + "b", a.model = "MT7921AU, second channel";
+    }
+#endif
     out.push_back(std::move(a));
   }
   if (list) libusb_free_device_list(list, 1);

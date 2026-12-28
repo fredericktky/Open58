@@ -34,6 +34,9 @@ public:
   virtual double scan_boost_db() const { return 0; }
   // Watch analog at 40 MS/s, the chip tuned beside the carrier, whatever the setting says.
   virtual bool analog_at_40() const { return false; }
+  // The stream's 0 Hz is no worse than the rest of it (half of a split MT7921AU: the chip's own centre is elsewhere):
+  // an analog carrier may sit there, also at 40 MS/s.
+  virtual bool clean_centre() const { return false; }
 };
 
 class RealtekRx : public RxBackend {

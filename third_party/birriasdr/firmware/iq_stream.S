@@ -29,7 +29,10 @@ SOFTWARE.
 .equ PAYLOAD, 0x2041000
 .equ SLOT_STRIDE, 0x3000
 .equ RING_COUNT, 0x4
-.equ PAYLOAD_BYTES, 0x2000
+.equ PAYLOAD_BYTES, 16256
+.equ PACKET_UNITS, 4064
+.equ RING_UNITS, 65024
+.equ RING_BYTES, 260096
 /*
  * Original continuous I/Q exporter from capture SRAM to serial USB DMA.
  * The only ROM call powers on the PHY. No vendor RAM firmware is downloaded.
@@ -101,7 +104,10 @@ SOFTWARE.
     lwi $r1, [$fp + 72]
     swi $r0, [$fp + 72]
     sub $r1, $r0, $r1
-    zeh33 $r1, $r1
+    bgez $r1, 92f
+    load32 $r3, RING_UNITS
+    add $r1, $r1, $r3
+92:
     lwi $r0, [$fp + 64]
     add $r0, $r0, $r1
     swi $r0, [$fp + 64]
@@ -112,7 +118,7 @@ SOFTWARE.
     beqz $r3, 91f
     swi $r0, [$fp + 80]
 91:
-    movi $r3, 61440
+    movi $r3, 60928
     slt $r3, $r0, $r3
     beqz $r3, source_overrun
     .endm
@@ -219,6 +225,7 @@ restart_capture:
     swi $r1, [$r0]
     dsb
     swi $r4, [$fp + 100]
+    movi $gp, 0          /* byte offset of the next packet in the ring */
     load32 $r0, 0x89020068
     lwi $r0, [$r0]
     swi $r0, [$fp + 88]
@@ -250,7 +257,8 @@ wait_space:
     swi $r1, [$fp + 44]
     lwi $r0, [$fp + 100]
     sub $r1, $r1, $r0
-    slli $r1, $r1, 11
+    movi $r3, PACKET_UNITS
+    mul $r1, $r1, $r3
     swi $r1, [$fp + 92]
     observe_source
     lwi $r0, [$r6 + 12]
@@ -266,7 +274,8 @@ wait_space:
 space_ready:
     lwi $r1, [$fp + 100]
     sub $r1, $r4, $r1
-    slli $r1, $r1, 11
+    movi $r3, PACKET_UNITS
+    mul $r1, $r1, $r3
     swi $r1, [$fp + 92]
     load32 $r2, 1000000
 wait_source:
@@ -299,12 +308,13 @@ source_ready:
      * them from SRAM after the payload occasionally left DMA one 8-byte beat
      * off, repeating the first 8 bytes of a later 128-byte line and losing its
      * last 8. */
-    lwi $r0, [$fp + 100]
-    sub $r0, $r4, $r0
-    andi $r0, $r0, 31
-    slli $r0, $r0, 13
     load32 $r9, 0xe0200000
-    add $r9, $r9, $r0
+    add $r9, $r9, $gp
+    addi $gp, $gp, PAYLOAD_BYTES
+    load32 $r0, RING_BYTES
+    bne $gp, $r0, offset_ready
+    movi $gp, 0
+offset_ready:
     swi $r4, [$r8 + 36]
     slli $r0, $r5, 4
     add $r0, $r7, $r0

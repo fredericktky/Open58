@@ -11,6 +11,7 @@
 #include "adapters_usb.h"
 #include "birriasdr.h"
 #include "log.h"
+#include "mt7921_split.h"
 
 namespace kp {
 
@@ -83,6 +84,7 @@ std::unique_ptr<RxBackend> make_rx_backend(Logger_t log, int fd, int &bus, std::
     if (const auto a = pick_adapter(list_adapters(), bus, port); a && is_mt7921(a->vid, a->pid)) {
       bus = a->bus;
       port = a->port;
+      if (is_mt7921_half(port)) return std::make_unique<Mt7921Half>(std::move(log), port.back() == 'b');
       return std::make_unique<Mt7921Rx>(std::move(log));
     }
   }
@@ -106,7 +108,7 @@ void Mt7921Rx::open(const wsdr::RxSettings &s, int bus, const std::string &port,
   _st.gen = gen;  // (goes on counting: a reopened stream is a new one)
   _st.state = wsdr::RxState::Starting;
   _set = s;
-  _set.rate_sel = std::clamp(s.rate_sel, 1, 3);
+  _set.rate_sel = std::clamp(s.rate_sel, _wide ? 0 : 1, 3);
 }
 
 void Mt7921Rx::close() {
@@ -158,7 +160,7 @@ void Mt7921Rx::set(const wsdr::RxSettings &s) {
   {
     std::lock_guard<std::mutex> l(_m);
     _set = s;
-    _set.rate_sel = std::clamp(s.rate_sel, 1, 3);
+    _set.rate_sel = std::clamp(s.rate_sel, _wide ? 0 : 1, 3);
   }
   _cv.notify_all();
 }
@@ -215,7 +217,7 @@ void Mt7921Rx::worker() {
         _reading = true;
       }
       _cv.notify_all();
-      r = birriasdr_read_async(_dev, samples_cb, this, _reads, kBank);
+      r = birriasdr_read_async(_dev, samples_cb, this, _reads, 0);
       std::lock_guard<std::mutex> l(_m);
       _reading = false;
     }

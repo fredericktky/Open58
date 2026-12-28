@@ -138,6 +138,7 @@ void Radio::open(int fd, int bus, std::string port) {
     _paths = caps.paths;
     _scan_boost = rx->scan_boost_db();
     _analog_at_40 = rx->analog_at_40();
+    _clean_centre = rx->clean_centre();
     _chip = caps.chip;
     _mac = caps.mac;
     _bus = bus;
@@ -305,7 +306,7 @@ void Radio::tune(double hz, int rate_sel, Kind kind) {
     // the frequency itself, and how far the carrier lies from it goes onto every bank's shift (start_stream). Only
     // where the chip has a 40 MHz channel at that centre (5090 to 6155 MHz: wifi-sdr Receiver::channel_for).
     _req_centre = 0;
-    if (_mode == Mode::Watch && kind == Kind::Analog) {
+    if (_mode == Mode::Watch && kind == Kind::Analog && !_clean_centre) {
       const double c = analog_centre(hz, wsdr::Receiver::rate_of(rate_sel));
       if (c != analog_centre(hz, 20e6) && c >= 5090e6 && c <= 6155e6) {
         s.freq = _req_centre = c;

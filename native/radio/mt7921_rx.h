@@ -30,7 +30,8 @@ namespace kp {
 
 class Mt7921Rx : public RxBackend {
 public:
-  explicit Mt7921Rx(Logger_t) {}
+  // wide: 80 MS/s may be asked for (mt7921_split.h)
+  explicit Mt7921Rx(Logger_t, bool wide = false) : _wide(wide) {}
   ~Mt7921Rx() override { close(); }
 
   void open(const wsdr::RxSettings &s, int bus, const std::string &port, int fd) override;
@@ -61,6 +62,7 @@ private:
   static void samples_cb(const int16_t *iq, uint32_t n, uint64_t first, void *self);
   static void gap_cb(const birriasdr_recovery_event *e, void *self);
 
+  const bool _wide;
   birriasdr_dev *_dev = nullptr;
   uint32_t _reads = 0;  // USB reads kept queued
   int _bus = -1;

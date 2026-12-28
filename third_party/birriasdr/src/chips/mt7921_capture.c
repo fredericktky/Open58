@@ -86,7 +86,7 @@ int mt_configure_capture(birriasdr_dev_t *dev)
     BS_TRY(bs_write32(dev, BS_MMIO, 0x830a1008, 0));
     BS_TRY(bs_write32(dev, BS_MMIO, 0x80021090, 0xf1));
     BS_TRY(bs_write32(dev, BS_MMIO, 0x80021098, 0));
-    BS_TRY(bs_write32(dev, BS_MMIO, 0x8002109c, 0xfffc));
+    BS_TRY(bs_write32(dev, BS_MMIO, 0x8002109c, 0xfdfc));
     /* Bit 17 enables the packer, which keeps one tap sample in four and writes
      * each pair of kept samples, followed by two zero words, as a 16-byte
      * record. One record therefore covers eight tap samples: the 80 MSps tap

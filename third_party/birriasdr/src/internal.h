@@ -11,8 +11,8 @@
 #include <stdbool.h>
 
 #define BS_TRY(expr) do { int bs_result_ = (expr); if (bs_result_ < 0) return bs_result_; } while (0)
-#define BS_PAYLOAD_BYTES 8192u
-#define BS_PACKET_SAMPLES 2048u
+#define BS_PAYLOAD_BYTES 16256u
+#define BS_PACKET_SAMPLES 4064u
 /* The event before the payload: 44 header bytes and the four zeros USB takes past
  * the RXD0 length. */
 #define BS_HEADER_BYTES 48u

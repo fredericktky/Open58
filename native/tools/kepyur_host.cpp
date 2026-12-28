@@ -1,7 +1,7 @@
 // kepyur-host: local HTTP + WebSocket server for multi-adapter native FPV reception on Windows / desktop.
 // Serves the built Svelte UI (build/web/site) on http://127.0.0.1:<port>/ and exposes:
 //   GET /api/info                  host capabilities
-//   GET /api/adapters              connected supported RTL8812BU adapters (JSON array)
+//   GET /api/adapters[?dual=0|1]   connected supported adapters (JSON array); dual: an MT7921AU as two from now on, or one
 //   GET /api/channels              standard 5.8 GHz FPV channels (JSON array)
 //   GET /api/sessions              active adapter sessions (JSON array, for OBS / read-only viewers)
 //   WS  /ws/adapter?bus=N&port=P   one kp::Radio per connection (same text commands as web/kepyur_web.cpp;
@@ -30,6 +30,9 @@
 
 #include "adapters_usb.h"
 #include "cores.h"
+#if KP_MT7921
+#include "mt7921_split.h"
+#endif
 #include "log.h"
 #include "radio.h"
 #include "spectrum.h"
@@ -984,6 +987,10 @@ void handle_client(kp::ws::Socket s, fs::path site_root, int bound_port, bool pr
     return;
   }
   if (req.path == "/api/adapters") {
+#if KP_MT7921
+    const auto q = kp::ws::parse_query(req.query);
+    if (const auto d = q.find("dual"); d != q.end()) kp::set_mt7921_split(d->second == "1");
+#endif
     std::string err;
     const auto list = kp::list_adapters(&err);
     if (!err.empty()) {

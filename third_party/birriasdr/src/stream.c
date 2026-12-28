@@ -386,7 +386,7 @@ int bs_stream(birriasdr_dev_t *dev, birriasdr_read_async_cb_t callback,
     if (!dev || !callback)
         return BIRRIASDR_ERROR_INVALID;
     if (!depth) depth = BS_DEFAULT_DEPTH;
-    if (!buffer_samples) buffer_samples = 16384;
+    if (!buffer_samples) buffer_samples = 16256;
     if (depth < 4 || depth > 256 || buffer_samples > 262144 || buffer_samples % BS_PACKET_SAMPLES)
         return BIRRIASDR_ERROR_INVALID;
     pthread_mutex_lock(&dev->control_mutex);
