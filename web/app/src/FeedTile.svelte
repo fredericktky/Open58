@@ -54,7 +54,7 @@
   bind:clientHeight={h}
   ondblclick={onsolo}
   role="region"
-  aria-label="Feed {feed.slot + 1}"
+  aria-label="Screen {feed.slot + 1}"
 >
   <canvas
     bind:this={canvas}
@@ -76,7 +76,7 @@
   <!-- Top overlay bar -->
   <div class="hud-top" class:quiet={locked}>
     <div class="hud-left">
-      <span class="slot-badge">#{feed.slot + 1}</span>
+      <span class="slot-badge">{feed.slot + 1}</span>
       <span class="port-tag">bus {feed.bus}:{feed.port || '-'}</span>
       {#if feed.state === 'running'}
         <span class="ch-tag">{channelText}</span>
@@ -112,10 +112,10 @@
       {:else if feed.state === 'error' || feed.state === 'closed'}
         <button class="chip accent" onclick={() => feed.connect()}>Reconnect</button>
       {/if}
-      <button class="chip" onclick={onsolo} title={solo ? 'Back to grid (Esc)' : 'Expand feed (double-click)'}>
+      <button class="chip" onclick={onsolo} title={solo ? 'Back to grid (Esc)' : 'Show only this screen (double-click)'}>
         {solo ? 'Grid' : 'Solo'}
       </button>
-      <button class="chip icon" onclick={onremove} title="Remove feed">×</button>
+      <button class="chip icon" onclick={onremove} title="Take this screen away">×</button>
     </div>
   </div>
 
@@ -142,7 +142,7 @@
   {:else if feed.state === 'running' && analyzing}
     <div class="center-card subtle">
       <div class="title">Spectrum Analyzer active</div>
-      <div class="sub">Sweeping 5.8 GHz on Feed #{feed.slot + 1}</div>
+      <div class="sub">Sweeping 5.8 GHz on screen {feed.slot + 1}</div>
     </div>
   {:else if feed.state === 'running' && testing}
     <div class="center-card">

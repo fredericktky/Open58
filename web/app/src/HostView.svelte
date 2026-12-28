@@ -6,7 +6,7 @@
   import HostSettings from './HostSettings.svelte';
   import { createHostFeed } from './lib/hostFeed.svelte.js';
   import { loadSetup, saveAntennasForAll } from './lib/antennaPref.js';
-  import { antennasFor, dualTooFar, isDual, loadDual, loadFpsPref, loadUsbPref, maxFps, saveDual, saveFpsPref, saveUsbPref, usbChoice } from './lib/setup.js';
+  import { antennasFor, dualTooFar, fillScreens, isDual, loadDual, loadFpsPref, loadUsbPref, maxFps, saveDual, saveFpsPref, saveUsbPref, showsPilot, usbChoice } from './lib/setup.js';
   import { bandGrid, hdzeroUses, channelLabel } from './lib/channels.js';
   import { ANALOG, HDZERO } from './lib/kinds.js';
 
@@ -183,6 +183,9 @@
     if (!f || f.state !== 'running') return;
     f.watch(pilot.mhz * 1e6, pilot.kind);
   }
+  function showAll() {
+    for (const { slot, pilot } of fillScreens(feeds.filter((f) => f.state === 'running'), allPilots)) assignPilot(pilot, slot);
+  }
 
   function toggleFullscreen() {
     if (document.fullscreenElement) document.exitFullscreen();
@@ -256,7 +259,7 @@
     <header class="topbar">
       <div class="brand">
         <span class="logo">Open58</span>
-        <span class="host-pill" title={hostArch ? `Build: ${hostArch}` : ''}>{feeds.length} feed{feeds.length === 1 ? '' : 's'}</span>
+        <span class="host-pill" title={hostArch ? `Build: ${hostArch}` : ''}>{feeds.length} screen{feeds.length === 1 ? '' : 's'}</span>
       </div>
 
       <div class="controls">
@@ -306,7 +309,7 @@
     {/if}
   </main>
 
-  <!-- Pilots assignment drawer (Scan once, assign to any feed) -->
+  <!-- Pilots assignment drawer (a scan's, each to a screen) -->
   {#if pilotsOpen}
     <aside class="drawer">
       <div class="drawer-head">
@@ -314,9 +317,12 @@
         <button class="tbtn" onclick={() => (pilotsOpen = false)}>Close</button>
       </div>
       {#if allPilots.length === 0}
-        <p class="drawer-empty">No pilots found yet. Press <strong>Scan</strong> to look for analog and HDZero.</p>
+        <p class="drawer-empty">{#if feeds.some((f) => f.status?.mode === 'scan')}Looking for pilots…{:else}No pilots found. Is a video transmitter on? Press <strong>Scan</strong> to look again.{/if}</p>
       {:else}
-        <p class="drawer-empty">Press a feed's number to watch a pilot there.</p>
+        {#if feeds.length > 1}
+          <button class="show-all" onclick={showAll}>Show all</button>
+          <p class="drawer-empty">Puts a pilot on each screen, the strongest first. Or choose the screen yourself:</p>
+        {/if}
         <div class="pilot-list">
           {#each allPilots as p}
             <div class="pilot-row">
@@ -325,14 +331,18 @@
                 <span class="pilot-meta">{p.kind === HDZERO ? 'HDZero' : 'Analog'} · {'●'.repeat(p.bars)}{'○'.repeat(4 - p.bars)}</span>
               </div>
               <div class="pilot-assign">
+                {#if feeds.length > 2}<span class="on-screen">Screen</span>{/if}
                 {#each feeds as f}
+                  {@const on = showsPilot(f, p)}
                   <button
                     class="assign-btn"
+                    class:on
+                    aria-pressed={on}
                     disabled={f.state !== 'running'}
                     onclick={() => assignPilot(p, f.slot)}
-                    title="Watch on Feed #{f.slot + 1}"
+                    title={on ? `On screen ${f.slot + 1} now` : `Show on screen ${f.slot + 1}`}
                   >
-                    #{f.slot + 1}
+                    {feeds.length === 1 ? (on ? 'Watching' : 'Watch') : feeds.length === 2 ? `Screen ${f.slot + 1}` : f.slot + 1}
                   </button>
                 {/each}
               </div>
@@ -346,10 +356,10 @@
   <!-- Per-feed Tune modal -->
   {#if tuneFeed}
     <div class="modal-backdrop" onclick={() => (tuningSlot = -1)} role="presentation">
-      <div class="modal" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="dialog" aria-label="Tune Feed {tuneFeed.slot + 1}">
+      <div class="modal" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="dialog" aria-label="Tune screen {tuneFeed.slot + 1}">
         <div class="modal-head">
           <div>
-            <h3>Tune Feed #{tuneFeed.slot + 1}</h3>
+            <h3>{feeds.length > 1 ? `Tune screen ${tuneFeed.slot + 1}` : 'Tune'}</h3>
             <div class="modal-sub">bus {tuneFeed.bus}, port {tuneFeed.port || '-'} · {tuneFeed.model}</div>
           </div>
           <button class="tbtn" onclick={() => (tuningSlot = -1)}>Close</button>
@@ -403,7 +413,7 @@
         </div>
 
         <details class="own">
-          <summary>Only for this feed</summary>
+          <summary>Only for this screen</summary>
           <div class="modal-foot">
             <div class="opt">
               <span>Antennas</span>
@@ -518,6 +528,9 @@
     font-family: var(--mono); font-size: 11px; padding: 4px 7px; border-radius: 6px;
     background: var(--selected); border: 1px solid rgb(92 200 255 / 45%); color: var(--accent); cursor: pointer;
   }
+  .assign-btn.on { background: var(--accent); color: var(--on-accent); }
+  .on-screen { font-size: 11px; color: var(--text2); align-self: center; }
+  .show-all { padding: 9px 12px; border-radius: 8px; border: 0; background: var(--accent); color: var(--on-accent); font-size: 13px; font-weight: 600; cursor: pointer; }
   .assign-btn:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); }
   .assign-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 

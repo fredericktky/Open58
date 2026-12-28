@@ -1,5 +1,5 @@
 import { describe as group, expect, it } from 'vitest';
-import { antennasFor, autoAntennas, describe, dualTooFar, isDual, lightUsb, loadDual, loadFpsPref, loadUsbPref, maxFps, usbChoice } from './setup.js';
+import { antennasFor, autoAntennas, describe, dualTooFar, fillScreens, isDual, lightUsb, loadDual, loadFpsPref, loadUsbPref, maxFps, usbChoice } from './setup.js';
 
 const t4u = (slot, bus, port) => ({ slot, bus, port, model: 'TP-Link Archer T4U v3' });
 const mt = (slot, bus, port) => ({ slot, bus, port, model: 'MediaTek MT7921AU' });
@@ -31,7 +31,7 @@ group('automatic setup', () => {
   it('says what is in use', () => {
     expect(describe('auto', [], 8)).toMatch(/Plug in/);
     expect(describe('auto', [t4u(0, 1, '6')], 16)).toBe('1 adapter: using both antennas together.');
-    expect(describe('auto', [t4u(0, 1, '5.3'), t4u(1, 1, '5.4')], 16)).toBe('2 adapters: using the better antenna on each feed.');
+    expect(describe('auto', [t4u(0, 1, '5.3'), t4u(1, 1, '5.4')], 16)).toBe('2 adapters: using the better antenna on each screen.');
   });
   it('shows 30 pictures a second from three feeds on, and all of them on a feed shown alone', () => {
     expect([1, 2, 3, 9].map((n) => maxFps('auto', n, false))).toEqual([0, 0, 30, 30]);
@@ -48,6 +48,21 @@ group('automatic setup', () => {
     const h = (slot, port, mhz) => ({ slot, bus: 2, port, model: 'MT7921AU', watched: mhz ? { hz: mhz * 1e6 } : null });
     const far = (a, b) => dualTooFar(h(0, '6a', a), [h(0, '6a', a), h(1, '6b', b)]);
     expect([far(5658, 5695), far(5658, 5658), far(5658, 5732), far(5658, 0)]).toEqual([false, false, true, false]);
+  });
+  it('puts a pilot on each screen, the strongest first, and leaves who is on already', () => {
+    const p = (mhz, bars, kind = 1) => ({ mhz, bars, kind });
+    const on = (f, mhz) => ({ ...f, watched: { hz: mhz * 1e6, kind: 1 } });
+    const go = (feeds, pilots) => fillScreens(feeds, pilots).map((x) => [x.slot, x.pilot.mhz]);
+    const a = t4u(0, 1, '5.3'), b = t4u(1, 1, '5.4');
+    expect(go([a, b], [p(5658, 1), p(5769, 4), p(5880, 3)])).toEqual([[0, 5769], [1, 5880]]);
+    expect(go([a, on(b, 5769)], [p(5658, 1), p(5769, 4)])).toEqual([[0, 5658]]);
+    expect(go([a, b], [p(5658, 2)])).toEqual([[0, 5658]]);
+    expect(go([a], [])).toEqual([]);
+  });
+  it('gives the halves of an MT7921AU only channels that fit together', () => {
+    const h = (slot, port) => ({ slot, bus: 2, port, model: 'MT7921AU' });
+    const p = (mhz, bars) => ({ mhz, bars, kind: 1 });
+    expect(fillScreens([h(0, '6a'), h(1, '6b')], [p(5658, 4), p(5880, 3), p(5695, 2)]).map((x) => x.pilot.mhz)).toEqual([5658, 5695]);
   });
   it('works without storage', () => {
     expect(loadDual({ getItem() { throw new Error('denied'); } })).toBe(null);

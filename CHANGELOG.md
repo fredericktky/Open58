@@ -7,6 +7,8 @@
   and long runs are not tested yet.
 - **The Windows app sets itself up.** Automatic picks the antennas and packed mode from the adapters plugged in. One
   Settings panel replaces the buttons and boxes that were spread over the toolbar and the Tune window.
+- **Easier to pick pilots.** After a scan, **Watch** with one adapter; with several, **Show all** puts a pilot on each screen, or
+  choose the screen next to a pilot. The app now says "screen" for what it called a feed.
 - **30 fps for many feeds.** HDZero pictures nobody needs are thrown away before they are decoded and drawn: automatic from
   three feeds on, full speed for a feed shown alone.
 - **Experimental: one MT7921AU as two feeds** on neighbouring channels (Settings → Dual mode), from 80 MS/s. All MT7921AU

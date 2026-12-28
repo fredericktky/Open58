@@ -39,7 +39,7 @@
         {/each}
       </div>
       {#if own.length}
-        <p class="hint">{own.map((f) => `Feed ${f.slot + 1}`).join(', ')} {own.length === 1 ? 'has its' : 'have their'} own antenna choice, set in Tune. Picking one here replaces it.</p>
+        <p class="hint">{own.map((f) => `Screen ${f.slot + 1}`).join(', ')} {own.length === 1 ? 'has its' : 'have their'} own antenna choice, set in Tune. Picking one here replaces it.</p>
       {/if}
     </section>
 
@@ -47,7 +47,7 @@
       <div class="row head"><h3>Adapters</h3><button class="btn" disabled={busy} onclick={onrefresh}>{busy ? 'Looking…' : 'Look again'}</button></div>
       {#each feeds as f (f.slot)}
         <div class="adapter">
-          <b>Feed {f.slot + 1}</b>
+          <b>Screen {f.slot + 1}</b>
           <span>{f.model}</span>
           <small>{f.state !== 'running' ? 'Not connected' : f.usb === 3 ? 'USB 3' : 'USB 2: too slow, use a blue or SS port'}{usesPair(f) ? ` · ${ANT[f.diversity]}` : ''}{f.light ? ' · packed for HDZero' : ''}</small>
         </div>
@@ -75,7 +75,7 @@
     <section>
       <h3>Stream with OBS</h3>
       <div class="row">
-        <span class="txt"><b>Send feeds to OBS</b><small>{viewers ? `${viewers} OBS source${viewers === 1 ? '' : 's'} connected.` : 'Gives you a link to paste into an OBS Browser Source.'}</small></span>
+        <span class="txt"><b>Send video to OBS</b><small>{viewers ? `${viewers} OBS source${viewers === 1 ? '' : 's'} connected.` : 'Gives you a link to paste into an OBS Browser Source.'}</small></span>
         <button class="btn" onclick={onobs}>Get the link</button>
       </div>
       <div class="row">
@@ -88,10 +88,10 @@
       <h3>How to use it</h3>
       <ol>
         <li>Press <b>Scan</b> to look for every pilot in the air.</li>
-        <li>In the list of pilots found, press a feed's number to watch that pilot there.</li>
-        <li>Know the channel already? Press <b>Tune</b> on the feed.</li>
+        <li>{feeds.length > 1 ? 'Press' : 'In the list, press'} <b>{feeds.length > 1 ? 'Show all' : 'Watch'}</b>{feeds.length > 1 ? ' to put a pilot on each screen, or choose the screen next to a pilot.' : ' next to a pilot.'}</li>
+        <li>Know the channel already? Press <b>Tune</b> on the screen.</li>
       </ol>
-      <p class="hint">Keys: 1 to 9 shows one feed, G all of them, F full screen, S stats.</p>
+      <p class="hint">Keys: 1 to 9 shows one screen, G all of them, F full screen, S stats.</p>
     </section>
 
     <details>
@@ -103,7 +103,7 @@
         </div>
       {/each}
       <div class="row">
-        <span class="txt"><b>HDZero frame rate</b><small>30 fps takes much less from the PC. Automatic uses it from three feeds on, and full speed for a feed shown alone.</small></span>
+        <span class="txt"><b>HDZero frame rate</b><small>30 fps takes much less from the PC. Automatic uses it from three screens on, and full speed for a screen shown alone.</small></span>
         <select aria-label="HDZero frame rate" value={fpsPref} onchange={(e) => onfps(e.currentTarget.value)}>
           <option value="auto">Automatic</option>
           <option value="full">Full (60 or 90)</option>
@@ -139,7 +139,7 @@
   .choice.on { background: var(--selected); }
   .dot { flex: none; width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; border: 2px solid var(--text3); }
   .on .dot { border: 5px solid var(--accent); }
-  .adapter { display: grid; grid-template-columns: 56px 1fr; column-gap: 8px; font-size: 13px; padding: 8px 0; border-top: 1px solid var(--row-line); }
+  .adapter { display: grid; grid-template-columns: 68px 1fr; column-gap: 8px; font-size: 13px; padding: 8px 0; border-top: 1px solid var(--row-line); }
   .adapter small { grid-column: 2; }
   .row.opt { padding-top: 10px; border-top: 1px solid var(--row-line); }
   ol { margin: 0; padding-left: 20px; font-size: 13px; line-height: 1.7; color: var(--text2); }

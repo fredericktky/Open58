@@ -666,7 +666,7 @@
         <h3>5.8 GHz Spectrum Analyzer</h3>
         {#if activeFeed}
           <span class="sub">
-            Feed #{activeFeed.slot + 1} · bus {activeFeed.bus}:{activeFeed.port || '-'} · USB {activeFeed.usb}
+            Screen {activeFeed.slot + 1} · bus {activeFeed.bus}:{activeFeed.port || '-'} · USB {activeFeed.usb}
           </span>
         {/if}
       </div>

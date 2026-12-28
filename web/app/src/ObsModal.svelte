@@ -104,10 +104,10 @@
       <div class="seg">
         {#each feeds as f}
           <button class:active={source === `slot:${f.slot}`} onclick={() => (source = `slot:${f.slot}`)}>
-            Feed #{f.slot + 1}
+            Screen {f.slot + 1}
           </button>
         {/each}
-        <button class:active={source === 'grid'} onclick={() => (source = 'grid')}>All Feeds (Grid)</button>
+        <button class:active={source === 'grid'} onclick={() => (source = 'grid')}>All screens (grid)</button>
       </div>
     </div>
 
@@ -127,7 +127,7 @@
         <span class="label">Match by</span>
         <div class="seg">
           <button class:active={bindMode === 'slot'} onclick={() => (bindMode = 'slot')}>
-            Feed slot (#{selectedFeed.slot + 1})
+            Screen {selectedFeed.slot + 1}
           </button>
           <button class:active={bindMode === 'adapter'} onclick={() => (bindMode = 'adapter')}>
             USB port ({selectedFeed.bus}:{selectedFeed.port || '-'})
