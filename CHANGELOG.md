@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **Two RTL8812BU adapters on one USB hub (Windows, HDZero).** Packed mode sends half as much from each adapter and keeps
+  both antennas. Two T4U v3 on one 10 Gbps hub: 90 fps each, where they had 0 to 3 fps. A strong pilot on a nearby channel
+  and long runs are not tested yet.
+- **The Windows app sets itself up.** Automatic picks the antennas and packed mode from the adapters plugged in. One
+  Settings panel replaces the buttons and boxes that were spread over the toolbar and the Tune window.
+- **30 fps for many feeds.** HDZero pictures nobody needs are thrown away before they are decoded and drawn: automatic from
+  three feeds on, full speed for a feed shown alone.
+- **Experimental: one MT7921AU as two feeds** on neighbouring channels (Settings → Dual mode), from 80 MS/s. All MT7921AU
+  reception now uses larger USB packets.
+- **Hide broken blocks is off by default.** On HDZero the picture looks better without it. The setting is still there, except
+  on Android and the Quest, which had none.
+- **Up to 9 adapters**, and a grid that sizes itself to them, here and in the OBS grid. How many a PC can decode is another
+  matter: see the README.
+
 ## v0.2.0 — 2026-12-28
 
 **Clear HDZero video with a MediaTek MT7921AU adapter.** On R5, next to an RTL8812BU on the same VTX, its picture was

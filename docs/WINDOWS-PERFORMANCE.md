@@ -20,7 +20,26 @@ Top `kepyur-host.exe` threads (% of 1 logical core):
 
 No single thread was bottlenecked, but Windows WinUSB + xHCI kernel/driver overhead (`31.7%` privileged time) and Edge rendering (`1.43` cores) were a large share of total CPU.
 
+## Four live HDZero feeds (Ryzen 7 5800H, 2026-12-29)
+
+Two T4U v3 (packed) and one MT7921AU split in two, VTXs on R1 and R2 (540p90), one antenna a feed, 8 s windows. A script took
+the pictures in place of a browser, so nothing was drawn.
+
+| Build | Pictures decoded | `open58-host` | Whole PC |
+|---|---|---|---|
+| SSE2 | all (90 a second) | 8.3 cores | 75 % |
+| SSE2 | 30 a second | 5.1 cores | 42 % |
+| AVX2 | all | 6.8 cores | 69 % |
+| AVX2 | 30 a second | 4.2 cores | 39 % |
+
+With no signal the same four feeds (AVX2) take 2.9 cores: USB and the resamplers, which go on whatever is shown.
+In one window the T4U on R1 fell to 9 pictures a second at an EVM of -8 to -10 dB with no USB loss, while the MT7921AU had R1
+at -23 dB: its signal, not the PC. Interference from the strong R2 next to it is possible (packed has no channel filter).
+
 ## Expected HDZero performance & 4-feed feasibility (Ryzen 7 5800H)
+
+(Written before the measurement above.)
+
 
 - **HDZero vs. analog:** HDZero streams at **40 MS/s** (2× analog's 20 MS/s USB rate) and runs a heavier DSP pipeline (polyphase resampler, 1024-pt OFDM FFT, pilot tracking, equalizer + Viterbi OSD, DCT block decode + colour at `960×720@60`).
 - **4× HDZero on a 5800H:** **Unlikely to fit reliably as currently built.** Because 3× analog already averages ~60% total CPU (peaks 72%) and 31.7% kernel time, 4× HDZero (~2.67× the USB traffic plus heavier DSP and higher-res rendering) will saturate the CPU and Windows USB/kernel stack.

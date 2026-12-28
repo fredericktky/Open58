@@ -587,6 +587,13 @@ void Radio::equalize_loop() {
 }
 
 void Radio::on_cells(const uint8_t *cells, size_t n, const hdz::Mode &mode, int row0, int row1) {
+  if (row0 == 0) {  // a picture begins (a strip after its first goes with it)
+    const int most = _max_fps;
+    const uint32_t every = most > 0 ? uint32_t(std::max(1L, std::lround(mode.fps() / most))) : 1;
+    _fps_keep = ++_fps_n >= every;
+    if (_fps_keep) _fps_n = 0;
+  }
+  if (!_fps_keep) return;
   std::vector<uint8_t> v;
   {
     std::lock_guard<std::mutex> l(_hdqm);

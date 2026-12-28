@@ -49,6 +49,10 @@ describe('obsUrl', () => {
     });
   });
 
+  it('takes the six and nine feed grids, and nothing between', () => {
+    expect(['6', '9', '5'].map((n) => parseObsParams(`?obs=1&grid=${n}`).grid)).toEqual([6, 9, 'auto']);
+  });
+
   it('builds and parses a grid OBS URL', () => {
     const url = buildObsUrl('http://127.0.0.1:8080', { target: 'grid', grid: '4', label: true });
     expect(url).toBe('http://127.0.0.1:8080/?obs=1&grid=4&label=1');

@@ -10,6 +10,7 @@
     solo = false,
     showStats = false,
     obsOnly = false,
+    tooFar = false, // dual mode: the other half's channel is out of reach
     ontune = () => {},
     onresume = () => {},
     onsolo = () => {},
@@ -163,7 +164,7 @@
     <div class="center-card subtle">
       <div class="title">{feed.watched ? `Waiting for signal on ${channelText}` : 'Ready'}</div>
       <div class="sub">
-        {feed.watched ? (isHdz ? 'HDZero' : 'Analog') : `USB ${feed.usb} · ${feed.mac || feed.id}`}
+        {tooFar ? 'Dual mode: the two channels must be 34 to 46 MHz apart, such as R1 and R2' : feed.watched ? (isHdz ? 'HDZero' : 'Analog') : `USB ${feed.usb} · ${feed.mac || feed.id}`}
       </div>
       <div class="actions">
         <button class="btn primary" onclick={ontune}>Tune channel</button>

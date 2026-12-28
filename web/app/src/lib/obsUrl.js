@@ -2,10 +2,10 @@
 
 export const OBS_DEFAULTS = {
   target: 'slot', // 'slot' | 'adapter' | 'grid'
-  slot: 1,        // 1-based feed slot in UI URLs (1..4)
+  slot: 1,        // 1-based feed slot in UI URLs (1..9)
   bus: null,
   port: '',
-  grid: 'auto',   // 'auto' | '2' | '4'
+  grid: 'auto',   // 'auto' | '2' | '4' | '6' | '9'
   osd: true,
   fit: 'contain', // 'contain' | 'cover' | 'fill'
   bg: 'transparent', // 'transparent' | 'black'
@@ -41,7 +41,7 @@ export function parseObsParams(search) {
   const q = search instanceof URLSearchParams ? search : new URLSearchParams(search);
   const gridRaw = q.get('grid');
   const isGrid = gridRaw !== null && gridRaw !== '0' && gridRaw !== 'false';
-  const grid = gridRaw === '2' ? 2 : gridRaw === '4' ? 4 : 'auto';
+  const grid = ['2', '4', '6', '9'].includes(gridRaw) ? Number(gridRaw) : 'auto';
 
   const slotRaw = q.get('slot');
   const slot1 = slotRaw != null && slotRaw !== '' ? Number(slotRaw) : null;

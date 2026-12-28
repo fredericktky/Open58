@@ -9,7 +9,7 @@
 
   let source = $state(initialSlot != null && initialSlot >= 0 ? `slot:${initialSlot}` : feeds.length > 0 ? `slot:${feeds[0].slot}` : 'grid');
   let bindMode = $state('slot'); // 'slot' | 'adapter'
-  let gridLayout = $state('auto'); // 'auto' | '2' | '4'
+  let gridLayout = $state('auto'); // 'auto' | '2' | '4' | '6' | '9'
   let osd = $state(true);
   let fit = $state('contain');
   let bg = $state('transparent');
@@ -118,6 +118,8 @@
           <button class:active={gridLayout === 'auto'} onclick={() => (gridLayout = 'auto')}>Auto</button>
           <button class:active={gridLayout === '2'} onclick={() => (gridLayout = '2')}>2</button>
           <button class:active={gridLayout === '4'} onclick={() => (gridLayout = '4')}>4</button>
+          <button class:active={gridLayout === '6'} onclick={() => (gridLayout = '6')}>6</button>
+          <button class:active={gridLayout === '9'} onclick={() => (gridLayout = '9')}>9</button>
         </div>
       </div>
     {:else if selectedFeed}

@@ -3,7 +3,7 @@
 **Watch FPV video on your phone, Windows PC or Meta Quest, analog and HDZero, with a USB Wi-Fi adapter.**
 
 Open58 is a fork of [Kepyur](https://github.com/gilankpam/kepyur) by gilankpam. Its main addition is a **native
-Windows app** that drives the adapter directly, without the browser, and watches up to four adapters at once
+Windows app** that drives the adapter directly, without the browser, and watches several adapters at once
 (see [Windows app](#windows-app)). The Android and Quest apps and the web version are built from this fork too
 (see [Get it](#get-it) and [Web version](#web-version)).
 
@@ -43,15 +43,15 @@ eye on your own quad, with no goggles and no receiver module.
 - **Meta Quest 3 / 3S** (tested by Kepyur's author only, see [Get it](#get-it)). An immersive
   mode with the picture fixed in front of you like goggles, over black or your room (passthrough). Adjust the picture size and distance to taste.
 - **Two antennas.** The adapter's two antennas are combined for a cleaner picture that holds through fades
-  (Settings → Video → Diversity → Combine). Best is there if you want less CPU: it receives on the better
+  (Settings → Video → Diversity → Combine; on Windows, [Settings](#settings) → Best picture). Best is there if you want less CPU: it receives on the better
   antenna alone. For now the change from one antenna to the other is a bit rough on HDZero: the picture can
   glitch briefly when it switches.
 - **Built for spectating.** Your last-used channels on the start screen, a manual tune grid, signal and
   latency at a glance, warning stripes at the screen's edges when the signal fades, and the last frame kept on screen after a
   signal loss, so you can see where the drone went down.
 - **Low latency.** Measured and shown on screen: about 13 ms on a Quest 3S with HDZero (Kepyur's measurement).
-- **On Windows, natively.** A real Windows app, not a web page: one to four adapters on one PC, each feed in
-  its own tile, analog and HDZero, at the full 40 MS/s. It works where the web version fails on Windows (see
+- **On Windows, natively.** A real Windows app, not a web page: several adapters on one PC, each feed in its own
+  tile, analog and HDZero, at the full 40 MS/s. It [sets itself up](#settings) for the number of adapters you plug in. It works where the web version fails on Windows (see
   [Windows app](#windows-app)).
 - **In the browser too.** The [web version](https://fredericktky.github.io/Open58/) runs the same receiver in
   Chrome or Edge on macOS and Linux, analog and HDZero, with the phone app's screens: a laptop ground station
@@ -73,7 +73,7 @@ eye on your own quad, with no goggles and no receiver module.
 | TP-Link Archer T4U v3 | `2357:0115` | Tested |
 | TP-Link Archer T3U | `2357:012d` | Tested |
 | TP-Link Archer T3U Plus | `2357:0138` | Tested |
-| Other RTL8812BU adapters with Realtek's own ID | `0bda:b812` | Should work, untested |
+| Other RTL8812BU adapters with Realtek's own ID | `0bda:b812` | Should work, untested. The T4U v3 and both T3Us are RTL8812BU adapters too, so what is said about that chip here goes for them |
 | MediaTek MT7921AU adapters with MediaTek's own ID | `0e8d:7961` | **Best for HDZero.** Tested on Windows: HDZero on R5, analog on R1 and R8. Android built but not run |
 | COMFAST MT7921AU | `3574:6211` | Same chip, should work, untested |
 
@@ -127,7 +127,62 @@ the browser cannot, and watches several adapters at once.
    and unzip it anywhere.
 3. **Double-click `Open58-Web.bat`.** It starts the receiver and opens its view in your browser. The page is
    served by the app on your own PC: the browser only shows the picture, it doesn't talk to the adapter.
-4. Hit **Scan**, or tune a channel by hand.
+4. Press **Scan** to find every pilot in the air, then press a feed's number next to a pilot in the list to watch it
+   there. Know the channel already? Press **Tune** on the feed.
+
+### Settings
+
+**You can leave them alone.** Everything starts on Automatic, which looks at your adapters and picks for you.
+
+**What Automatic does, and when**
+
+| When | What happens |
+|---|---|
+| 1 adapter | Both antennas are combined, for the best picture |
+| 2 adapters | Each feed uses its better antenna, about half the work of combining |
+| 3 or more adapters | Each feed uses one antenna, the least work for the PC |
+| The PC has fewer than 8 logical processors | Antennas go one step lighter than above |
+| 3 or more feeds | HDZero shows 30 fps instead of 60 or 90 |
+| You open one feed alone (double-click) | That feed goes back to its full frame rate |
+| An RTL8812BU adapter (such as the T4U) is on a USB hub, or shares a USB controller with another adapter | Packed mode turns on for its HDZero |
+| An adapter has no channel yet | It waits at half the data rate, to leave USB free for the others |
+| Feeds are added or removed | The grid resizes itself |
+
+An MT7921AU counts as one adapter here, and as two in dual mode. It receives with one antenna whatever is chosen.
+
+**What you can set yourself**
+
+| Setting | Where | Choices |
+|---|---|---|
+| Picture and performance | Settings | **Automatic**, Best picture (both antennas), Balanced (the better one), Easy on the PC (one) |
+| Antennas for one feed only | Tune → Only for this feed | **As Settings**, One, Better one, Both |
+| Packed mode (RTL8812BU, HDZero) | Settings → Adapters | **Automatic**, On, Off |
+| Dual mode (MT7921AU, experimental) | Settings → Adapters | **Off**, On. Never turns on by itself |
+| HDZero frame rate | Settings → Advanced | **Automatic**, Full, 30 fps |
+| Colour filter (analog NTSC: removes rainbow colours) | Settings → Advanced | **On**, Off |
+| Smooth lines (analog: softens jagged edges) | Settings → Advanced | **On**, Off |
+| Low latency (about 15 ms quicker, fast motion can show a seam) | Settings → Advanced | **Off**, On |
+
+Bold is the default. **Back to recommended settings** puts them back. **Settings → Stream with OBS** gives you the link for an
+OBS Browser Source.
+
+### Several adapters on one PC
+
+- **Two RTL8812BU adapters can share one USB hub.** For HDZero the app then uses **packed mode**: 8-bit samples instead
+  of 12-bit, half the data, both antennas kept. Tested with two T4U v3 on one 10 Gbps hub: both showed the same HDZero VTX
+  at 90 fps, where the full data gave 0 to 3 fps. Runs were under 20 seconds.
+- **Packed mode has a price:** it skips one of the chip's filters, so a strong pilot on a nearby channel may disturb the
+  picture. With VTXs on R1 and R2 two T4Us mostly held 90 fps, but R1 broke up once for some seconds, cause not known. An adapter alone on its own USB port does without it.
+- **One antenna saves processor time, not USB data:** the adapter always sends both.
+- **How many?** The app takes up to 9 adapters, but no PC has been tested with that many. On a Ryzen 7 5800H four
+  HDZero feeds at 30 fps, one antenna each, took 39 % of the processor with the AVX2 build (`Open58-Web-AVX2.bat`), and
+  69 % at full speed. Drawing the pictures in the browser comes on top.
+- **USB, roughly, per RTL8812BU adapter:** 160 MB/s for analog and for HDZero packed, 320 MB/s for HDZero unpacked. A 5 Gbps port
+  carries about 400 to 450 MB/s, so plan two adapters on it, not three. Ports on the same USB controller may share more.
+- **Experimental: one MT7921AU as two feeds.** Turn on **Settings → Dual mode**. The two feeds can watch channels 34 to
+  46 MHz apart, such as neighbours on Raceband (R1 and R2), HDZero or analog. They share one tuner, so while one scans the
+  other pauses. First run on air: both feeds decoded, next to two T4U v3.
+- **On a laptop, keep the charger in.**
 
 ### More detail
 
@@ -138,12 +193,13 @@ the browser cannot, and watches several adapters at once.
 
   | File | What it starts | Use it when |
   |---|---|---|
-  | `Open58-Web.bat` | `open58-host.exe`, the standard build, and the 1-4 feed view in your browser | Start here. Runs on any 64-bit Intel or AMD CPU. |
+  | `Open58-Web.bat` | `open58-host.exe`, the standard build, and the view of all feeds in your browser | Start here. Runs on any 64-bit Intel or AMD CPU. |
   | `Open58-Web-AVX2.bat` | `open58-host-avx2.exe`, the same app built for newer CPUs (AVX2+FMA) | Your CPU is an Intel Haswell / AMD Ryzen or newer (about 2013 on): it can decode a little faster. If it closes at once, your CPU lacks AVX2: use `Open58-Web.bat`. |
   | `Open58.bat` | A console menu around `kp_live.exe` | Scanning or watching one channel without the browser (needs ffplay). |
 
   Every build keeps the app off CPUs 0 and 1, where Windows runs the USB driver, so the adapter's stream is not
-  starved. To compare without it, set `KEPYUR_ALL_CORES=1` before starting.
+  starved. To compare without it, set `KEPYUR_ALL_CORES=1` before starting. `KEPYUR_NO_PACK=1` turns packed mode off
+  everywhere.
 - **Driver:** swap the adapter's driver for WinUSB once with [Zadig](https://zadig.akeo.ie/) (step 1 of the
   [quick start](#quick-start)).
 - **Details:** [several adapters](docs/WINDOWS-MULTI-ADAPTER.md), [USB power saving](docs/WINDOWS-USB-POWER.md)
@@ -179,19 +235,12 @@ Settings and the readout.
   steps, its own centre lands inside the HDZero signal and damages a few blocks of every frame. The HDZero goggles
   are not affected.
 
-  | Before the fix | With the fix |
-  |---|---|
-  | ![R1, 540p90, before: small grey and coloured boxes all over the picture](docs/hdzero-r1-before.jpg) | ![The same frame with the fix: most of the boxes gone](docs/hdzero-r1-after.jpg) |
-
-  *The same frame on R1 (540p90, one antenna), decoded from one recording before and after the fix.*
-
   | | Channels |
   |---|---|
   | Clean | R2, R7, E1, F1, F2, F4, L5 |
   | Some boxes | R1, R3, R4, R5, R6, R8, L1, L2, L3, L4, L6, L7, L8 |
 
-  Open58 cleans up most of it, and **Hide broken blocks** (Settings; on by default) hides most of the boxes that
-  are left. For a fully clean picture, put the VTX on one of the clean channels. Or
+  Open58 cleans up part of it. For a fully clean picture, put the VTX on one of the clean channels. Or
   use an [MT7921AU adapter](#clear-hdzero-video-with-the-mt7921au), which tunes exactly and showed no boxes on R5. Details:
   [docs/HDZERO-OFF-GRID-CHANNELS.md](docs/HDZERO-OFF-GRID-CHANNELS.md).
 

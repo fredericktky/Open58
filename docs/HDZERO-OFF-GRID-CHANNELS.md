@@ -91,14 +91,14 @@ itself, which writes 160 MB/s during the watch. This has not been confirmed.
 
 Built on 2026-12-13. It is in effect only when the DC point falls on a data carrier, so off-grid channels only.
 
-On by default, and switchable at once without a new watch:
+Off by default since 2026-12-29: the user finds the picture better without it. Switchable at once without a new watch:
 - the app: Settings, "Hide broken blocks";
-- the host page: a tile's options, "HDZero: hide broken blocks";
+- the host page: Settings, Advanced, "Hide broken blocks";
 - commands: `hide 0|1` (kepyur-host, web) and `Radio::set_hide_blocks`;
-- `kp_live --no-hide`, `hdz_replay --no-hide`.
+- `kp_live --hide`, `hdz_replay --no-hide`.
 
-With it off, the output is byte-identical to the decoder before block hiding. Android has no toggle yet: there it is
-always on.
+With it off, the output is byte-identical to the decoder before block hiding. Android has no toggle: there it is
+always off.
 
 - **Front end** (`frontend.cpp` `take_cells`): each symbol carries the carrier the input's 0 Hz falls on
   (`EqIn::dc_k`). A cell is marked `kUnsure` (bit 7 of its byte, `frontend.h`) when it is on a carrier within 3.5 of

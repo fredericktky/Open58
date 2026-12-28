@@ -3,16 +3,18 @@
   import FeedTile from './FeedTile.svelte';
   import ObsModal from './ObsModal.svelte';
   import SpectrumModal from './SpectrumModal.svelte';
+  import HostSettings from './HostSettings.svelte';
   import { createHostFeed } from './lib/hostFeed.svelte.js';
+  import { loadSetup, saveAntennasForAll } from './lib/antennaPref.js';
+  import { antennasFor, dualTooFar, isDual, loadDual, loadFpsPref, loadUsbPref, maxFps, saveDual, saveFpsPref, saveUsbPref, usbChoice } from './lib/setup.js';
   import { bandGrid, hdzeroUses, channelLabel } from './lib/channels.js';
   import { ANALOG, HDZERO } from './lib/kinds.js';
 
-  const MAX_FEEDS = 4;
+  const MAX_FEEDS = 9; // (what one PC decodes is fewer: docs/WINDOWS-PERFORMANCE.md)
 
   let adapters = $state([]);
   let channels = $state([]);
-  let feeds = $state([]); // array of reactive hostFeed objects (1..4)
-  let layout = $state('auto'); // 'auto' | 1 | 2 | 4
+  let feeds = $state([]); // array of reactive hostFeed objects (1..MAX_FEEDS)
   let soloSlot = $state(-1); // >= 0 when one feed is expanded full-window
   let showStats = $state(false);
   let fs = $state(false);
@@ -28,6 +30,59 @@
   let obsOnly = $state(false);
   let busyRefresh = $state(false);
   let hostArch = $state('');
+
+  // One choice for all feeds; Automatic follows the number of adapters. A feed's own (Tune) goes before it.
+  const cores = navigator.hardwareConcurrency || 8;
+  let settingsOpen = $state(false);
+  let setup = $state(loadSetup());
+  let usbPref = $state(loadUsbPref());
+  let fpsPref = $state(loadFpsPref());
+  $effect(() => {
+    const all = antennasFor(setup, feeds.length, cores);
+    for (const f of feeds) {
+      f.setDiversity(f.ownAntennas || all).catch(() => {});
+      f.setLight(usbChoice(usbPref, f, feeds)).catch(() => {});
+      f.setMaxFps(maxFps(fpsPref, feeds.length, soloSlot === f.slot)).catch(() => {});
+    }
+  });
+  function chooseSetup(id) {
+    saveAntennasForAll(id);
+    for (const f of feeds) f.ownAntennas = '';
+    setup = id;
+  }
+  function chooseUsb(v) {
+    saveUsbPref(v);
+    usbPref = v;
+  }
+  // The MT7921AU's dual mode: its feeds go, and it comes back as two (or one)
+  let dual = $state(loadDual());
+  let dualBusy = $state(false);
+  async function chooseDual(on) {
+    if (dualBusy) return;
+    dualBusy = true;
+    saveDual(on);
+    dual = on;
+    try {
+      for (const f of feeds.filter((f) => /mt7921/i.test(f.model))) removeFeed(f.slot);
+      await new Promise((r) => setTimeout(r, 1500)); // (the app lets go of the adapter)
+      await refreshAdapters(true);
+    } finally {
+      dualBusy = false;
+    }
+  }
+  function chooseFps(v) {
+    saveFpsPref(v);
+    fpsPref = v;
+  }
+  function resetSettings() {
+    chooseSetup('auto');
+    chooseFps('auto');
+    if (feeds.some(isDual)) chooseDual(false);
+    chooseUsb('auto');
+    for (const f of feeds) { f.setComb(true); f.setSmooth(true); f.setHide(false); f.setLowLatency(false); }
+    showStats = false;
+    obsOnly = false;
+  }
 
   const totalObsViewers = $derived(feeds.reduce((sum, f) => sum + (f.viewers ?? 0), 0));
 
@@ -51,17 +106,10 @@
     return out;
   });
 
-  const gridCount = $derived.by(() => {
-    if (soloSlot >= 0) return 1;
-    if (layout !== 'auto') return layout;
-    if (feeds.length <= 1) return 1;
-    if (feeds.length === 2) return 2;
-    return 4;
-  });
-
-  const visibleFeeds = $derived(
-    soloSlot >= 0 ? feeds.filter((f) => f.slot === soloSlot) : feeds.slice(0, gridCount)
-  );
+  const visibleFeeds = $derived(soloSlot >= 0 ? feeds.filter((f) => f.slot === soloSlot) : feeds);
+  // The grid fits the feeds: 1, 2 side by side, 2 x 2, 3 x 2, 3 x 3
+  const cols = $derived(Math.ceil(Math.sqrt(visibleFeeds.length || 1)));
+  const rows = $derived(Math.ceil((visibleFeeds.length || 1) / cols));
 
   function keyOf(a) {
     return `${a.bus}:${a.port ?? ''}`;
@@ -70,7 +118,7 @@
   async function refreshAdapters(autoAttach = true) {
     busyRefresh = true;
     try {
-      const r = await fetch('./api/adapters', { cache: 'no-store' });
+      const r = await fetch(`./api/adapters${dual === null ? '' : `?dual=${dual ? 1 : 0}`}`, { cache: 'no-store' });
       if (!r.ok) return;
       adapters = await r.json();
 
@@ -123,7 +171,8 @@
   }
 
   function scanOnce() {
-    const first = feeds.find((f) => f.state === 'running');
+    const ready = feeds.filter((f) => f.state === 'running');
+    const first = ready.find((f) => !isDual(f)) ?? ready[0]; // (a dual feed's scan pauses its other half)
     if (!first) return;
     pilotsOpen = true;
     first.scan(3);
@@ -155,7 +204,8 @@
     if (e.target?.closest?.('input, textarea')) return;
     const k = e.key.toLowerCase();
     if (k === 'escape') {
-      if (spectrumOpen) spectrumOpen = false;
+      if (settingsOpen) settingsOpen = false;
+      else if (spectrumOpen) spectrumOpen = false;
       else if (obsOpen) obsOpen = false;
       else if (tuningSlot >= 0) tuningSlot = -1;
       else if (pilotsOpen) pilotsOpen = false;
@@ -169,7 +219,7 @@
       showStats = !showStats;
     } else if (k === 'g') {
       soloSlot = -1;
-    } else if (['1', '2', '3', '4'].includes(k)) {
+    } else if (/^[1-9]$/.test(k)) {
       const idx = Number(k) - 1;
       const target = feeds.find((f) => f.slot === idx);
       if (target) soloSlot = soloSlot === idx ? -1 : idx;
@@ -206,40 +256,24 @@
     <header class="topbar">
       <div class="brand">
         <span class="logo">Open58</span>
-        <span class="host-pill">HOST{hostArch ? ` · ${hostArch}` : ''} · {feeds.length}/{MAX_FEEDS}</span>
+        <span class="host-pill" title={hostArch ? `Build: ${hostArch}` : ''}>{feeds.length} feed{feeds.length === 1 ? '' : 's'}</span>
       </div>
 
       <div class="controls">
-        <div class="seg" role="group" aria-label="Grid layout">
-          <button class:active={layout === 'auto' && soloSlot < 0} onclick={() => { layout = 'auto'; soloSlot = -1; }}>Auto</button>
-          <button class:active={layout === 1 && soloSlot < 0} onclick={() => { layout = 1; soloSlot = -1; }}>1</button>
-          <button class:active={layout === 2 && soloSlot < 0} onclick={() => { layout = 2; soloSlot = -1; }}>2</button>
-          <button class:active={layout === 4 && soloSlot < 0} onclick={() => { layout = 4; soloSlot = -1; }}>4</button>
-        </div>
-
         <button class="tbtn" onclick={scanOnce} disabled={!feeds.some((f) => f.state === 'running')}>
-          Scan once
+          Scan
         </button>
         <button class="tbtn" class:active={spectrumOpen} onclick={() => openSpectrum(soloSlot >= 0 ? soloSlot : null)} disabled={!feeds.some((f) => f.state === 'running')} title="5.8 GHz RF Spectrum Analyzer (A)">
           Spectrum
         </button>
-        <button class="tbtn" class:active={pilotsOpen} onclick={() => (pilotsOpen = !pilotsOpen)}>
-          Pilots ({allPilots.length})
-        </button>
-        <button class="tbtn" class:active={showStats} onclick={() => (showStats = !showStats)} title="Toggle stats (S)">
-          Stats
-        </button>
-        <button class="tbtn" class:active={obsOpen || totalObsViewers > 0} onclick={() => openObs(soloSlot >= 0 ? soloSlot : null)} title="Stream to OBS Browser Source">
-          OBS{totalObsViewers > 0 ? ` (${totalObsViewers})` : ''}
-        </button>
-        <button class="tbtn" class:obs-only={obsOnly} onclick={() => (obsOnly = !obsOnly)} title="Pause video rendering in this tab to save CPU/GPU while OBS receives frames">
-          {obsOnly ? 'OBS only: ON' : 'OBS only'}
-        </button>
-        <button class="tbtn" onclick={() => refreshAdapters(true)} disabled={busyRefresh}>
-          {busyRefresh ? 'Refreshing…' : 'Refresh'}
-        </button>
+        {#if allPilots.length || pilotsOpen}
+          <button class="tbtn" class:active={pilotsOpen} onclick={() => (pilotsOpen = !pilotsOpen)}>
+            Pilots found ({allPilots.length})
+          </button>
+        {/if}
+        <button class="tbtn" class:active={settingsOpen} onclick={() => (settingsOpen = true)}>Settings</button>
         <button class="tbtn" onclick={toggleFullscreen} title="Full screen (F)">
-          {fs ? 'Exit FS' : 'Fullscreen'}
+          {fs ? 'Exit full screen' : 'Full screen'}
         </button>
       </div>
     </header>
@@ -247,16 +281,11 @@
     <button class="reveal-bar" onclick={() => (headerHidden = false)} title="Show toolbar">Menu</button>
   {/if}
 
-  <main
-    class="grid"
-    class:g1={gridCount === 1}
-    class:g2={gridCount === 2}
-    class:g4={gridCount === 4}
-  >
+  <main class="grid" class:pair={visibleFeeds.length === 2} style:--cols={cols} style:--rows={rows}>
     {#if feeds.length === 0}
       <div class="empty">
         <h2>No supported adapters connected</h2>
-        <p>Plug in 1 to 4 adapters with the WinUSB driver (Zadig), then click Refresh.</p>
+        <p>Plug in your adapters, then press Refresh. New adapter? Give it the WinUSB driver once with Zadig.</p>
         <button class="primary-btn" onclick={() => refreshAdapters(true)}>Refresh adapters</button>
       </div>
     {:else}
@@ -264,6 +293,7 @@
         <FeedTile
           {feed}
           {channels}
+          tooFar={dualTooFar(feed, feeds)}
           solo={soloSlot === feed.slot}
           {showStats}
           {obsOnly}
@@ -273,29 +303,20 @@
           onremove={() => removeFeed(feed.slot)}
         />
       {/each}
-
-      {#if soloSlot < 0 && visibleFeeds.length < gridCount}
-        {#each Array(gridCount - visibleFeeds.length) as _, idx}
-          <div class="empty-slot">
-            <div class="empty-label">Feed #{visibleFeeds.length + idx + 1}</div>
-            <div class="empty-sub">Plug in another adapter & click Refresh</div>
-            <button class="tbtn" onclick={() => refreshAdapters(true)}>Refresh</button>
-          </div>
-        {/each}
-      {/if}
     {/if}
   </main>
 
-  <!-- Pilots assignment drawer (Scan once, assign to any feed 1..4) -->
+  <!-- Pilots assignment drawer (Scan once, assign to any feed) -->
   {#if pilotsOpen}
     <aside class="drawer">
       <div class="drawer-head">
-        <h3>Discovered Pilots</h3>
+        <h3>Pilots found</h3>
         <button class="tbtn" onclick={() => (pilotsOpen = false)}>Close</button>
       </div>
       {#if allPilots.length === 0}
-        <p class="drawer-empty">No pilots found yet. Click <strong>Scan once</strong> to sweep analog & HDZero on Feed #1.</p>
+        <p class="drawer-empty">No pilots found yet. Press <strong>Scan</strong> to look for analog and HDZero.</p>
       {:else}
+        <p class="drawer-empty">Press a feed's number to watch a pilot there.</p>
         <div class="pilot-list">
           {#each allPilots as p}
             <div class="pilot-row">
@@ -381,37 +402,31 @@
           {/if}
         </div>
 
-        <div class="modal-foot">
-          <div class="opt">
-            <span>Antennas:</span>
-            <div class="seg">
-              <button class:active={tuneFeed.diversity === 'one'} onclick={() => tuneFeed.setDiversity('one')}>1 (A)</button>
-              <button class:active={tuneFeed.diversity === 'best'} onclick={() => tuneFeed.setDiversity('best')}>Best</button>
-              <button class:active={tuneFeed.diversity === 'combine'} onclick={() => tuneFeed.setDiversity('combine')}>Combine</button>
+        <details class="own">
+          <summary>Only for this feed</summary>
+          <div class="modal-foot">
+            <div class="opt">
+              <span>Antennas</span>
+              <div class="seg">
+                <button class:active={!tuneFeed.ownAntennas} onclick={() => tuneFeed.setOwnAntennas('')}>As Settings</button>
+                <button class:active={tuneFeed.ownAntennas === 'one'} onclick={() => tuneFeed.setOwnAntennas('one')}>One</button>
+                <button class:active={tuneFeed.ownAntennas === 'best'} onclick={() => tuneFeed.setOwnAntennas('best')}>Better one</button>
+                <button class:active={tuneFeed.ownAntennas === 'combine'} onclick={() => tuneFeed.setOwnAntennas('combine')}>Both</button>
+              </div>
             </div>
+            <button class="tbtn" title="Streams at full speed for 15 seconds and shows what was lost" onclick={() => { tuneFeed.streamTest(1, 15); tuningSlot = -1; }}>
+              Test the USB link (15 s)
+            </button>
           </div>
-          <label class="opt check">
-            <input type="checkbox" checked={tuneFeed.comb} onchange={(e) => tuneFeed.setComb(e.currentTarget.checked)} />
-            <span>NTSC Comb filter</span>
-          </label>
-          <label class="opt check">
-            <input type="checkbox" checked={tuneFeed.smooth} onchange={(e) => tuneFeed.setSmooth(e.currentTarget.checked)} />
-            <span>Smooth lines</span>
-          </label>
-          <label class="opt check">
-            <input type="checkbox" checked={tuneFeed.hide} onchange={(e) => tuneFeed.setHide(e.currentTarget.checked)} />
-            <span>HDZero: hide broken blocks</span>
-          </label>
-          <label class="opt check" title="Send video strips as they decode (~15 ms lower latency; fast motion may show a horizontal seam)">
-            <input type="checkbox" checked={tuneFeed.lowLatency} onchange={(e) => tuneFeed.setLowLatency(e.currentTarget.checked)} />
-            <span>Low latency (strips)</span>
-          </label>
-          <button class="tbtn" onclick={() => { tuneFeed.streamTest(1, 15); tuningSlot = -1; }}>
-            40 MS/s test (15s)
-          </button>
-        </div>
+        </details>
       </div>
     </div>
+  {/if}
+
+  {#if settingsOpen}
+    <HostSettings {feeds} {setup} {cores} {usbPref} {fpsPref} onfps={chooseFps} {dualBusy} ondual={chooseDual} bind:showStats bind:obsOnly busy={busyRefresh}
+      onsetup={chooseSetup} onusb={chooseUsb} onreset={resetSettings} onrefresh={() => refreshAdapters(true)} viewers={totalObsViewers}
+      onobs={() => { settingsOpen = false; openObs(soloSlot >= 0 ? soloSlot : null); }} onclose={() => (settingsOpen = false)} />
   {/if}
 
   {#if obsOpen}
@@ -453,7 +468,6 @@
   }
   .tbtn:hover:not(:disabled) { border-color: var(--text2); }
   .tbtn.active { background: var(--selected); border-color: var(--accent); color: var(--accent); }
-  .tbtn.obs-only { background: rgb(62 214 134 / 16%); border-color: rgb(62 214 134 / 50%); color: #5ce89e; }
   .tbtn:disabled { opacity: 0.45; cursor: not-allowed; }
 
   .reveal-bar {
@@ -464,12 +478,10 @@
   }
   .reveal-bar:hover { opacity: 1; }
 
-  .grid { flex: 1; min-height: 0; display: grid; gap: 2px; background: var(--void); }
-  .grid.g1 { grid-template-columns: 1fr; grid-template-rows: 1fr; }
-  .grid.g2 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr; }
-  .grid.g4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+  .grid { flex: 1; min-height: 0; display: grid; gap: 2px; background: var(--void);
+    grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); grid-template-rows: repeat(var(--rows), minmax(0, 1fr)); }
   @media (max-aspect-ratio: 1/1) {
-    .grid.g2 { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+    .grid.pair { --cols: 1 !important; --rows: 2 !important; }
   }
 
   .empty {
@@ -483,13 +495,6 @@
     margin-top: 6px; padding: 8px 16px; border-radius: 8px; border: none;
     background: var(--accent); color: var(--on-accent); font-weight: 600; cursor: pointer;
   }
-
-  .empty-slot {
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
-    border: 1px dashed var(--row-line); background: #050709; color: var(--text3);
-  }
-  .empty-label { font-family: var(--mono); font-size: 13px; color: var(--text2); }
-  .empty-sub { font-size: 12px; }
 
   .drawer {
     position: fixed; top: 52px; right: 12px; bottom: 12px; width: 340px; max-width: calc(100vw - 24px);
@@ -508,7 +513,7 @@
   .pilot-info { display: flex; flex-direction: column; gap: 2px; }
   .pilot-name { font-family: var(--mono); font-size: 12px; font-weight: 600; }
   .pilot-meta { font-size: 11px; color: var(--text2); }
-  .pilot-assign { display: flex; gap: 4px; }
+  .pilot-assign { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
   .assign-btn {
     font-family: var(--mono); font-size: 11px; padding: 4px 7px; border-radius: 6px;
     background: var(--selected); border: 1px solid rgb(92 200 255 / 45%); color: var(--accent); cursor: pointer;
@@ -555,5 +560,6 @@
     padding-top: 8px; border-top: 1px solid var(--row-line);
   }
   .opt { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text2); }
-  .opt.check { cursor: pointer; }
+  .own summary { cursor: pointer; font-size: 12px; color: var(--text2); }
+  .own .modal-foot { margin-top: 10px; }
 </style>

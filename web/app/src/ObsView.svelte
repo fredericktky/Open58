@@ -14,8 +14,7 @@
     if (!opts.isGrid) return 1;
     if (opts.grid !== 'auto') return opts.grid;
     if (items.length <= 1) return 1;
-    if (items.length === 2) return 2;
-    return 4;
+    return [2, 4, 6, 9].find((n) => n >= items.length) ?? 9;
   });
 
   const visibleItems = $derived(opts.isGrid ? items.slice(0, gridCount) : items);
@@ -90,6 +89,8 @@
   class:g1={gridCount === 1}
   class:g2={gridCount === 2}
   class:g4={gridCount === 4}
+  class:g6={gridCount === 6}
+  class:g9={gridCount === 9}
 >
   {#each visibleItems as it (it.key)}
     <ObsTile
@@ -118,4 +119,6 @@
   .obs-root.g1 { grid-template-columns: 1fr; grid-template-rows: 1fr; }
   .obs-root.g2 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr; gap: 2px; }
   .obs-root.g4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 2px; }
+  .obs-root.g6 { grid-template-columns: repeat(3, 1fr); grid-template-rows: 1fr 1fr; gap: 2px; }
+  .obs-root.g9 { grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); gap: 2px; }
 </style>

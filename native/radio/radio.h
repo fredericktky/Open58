@@ -112,6 +112,9 @@ public:
   void set_hide_blocks(bool on) { _hide_blocks = on; }
   // HDZero on an 8812BU (Windows): packed samples, half the USB data (RxSettings::packed). From the next watch.
   void set_packed(bool on) { _packed = on; }
+  // HDZero: about this many pictures a second at the most, the rest thrown away before they are decoded (0: all). Every
+  // picture stands on its own, so any may be left out.
+  void set_max_fps(int fps) { _max_fps = fps; }
   // Low latency: the picture goes to the FrameSink in strips as it is decoded (Frame::y0, y1: analog 32 field
   // lines at a time, PictureOpts::strips; HDZero kHdzStripRows picture rows), from the next field or frame on.
   // For a sink that puts a strip on the screen at once: through a queue that shows every picture in turn it only costs.
@@ -290,8 +293,11 @@ private:
   std::thread _dsp;
   std::atomic<bool> _stop{false};
   std::atomic<bool> _strips{false};   // set_strips
-  std::atomic<bool> _hide_blocks{true};  // set_hide_blocks
+  std::atomic<bool> _hide_blocks{false};  // set_hide_blocks
   std::atomic<bool> _packed{true};       // set_packed
+  std::atomic<int> _max_fps{0};          // set_max_fps
+  uint32_t _fps_n = 0;                   // on_cells: pictures since the last one kept
+  bool _fps_keep = true;                 // on_cells: the picture in hand is
   std::atomic<bool> _smooth{true};    // set_smooth_lines
   std::atomic<bool> _picture_poor{false};  // the watched system's PictureGrade, as its decode thread last set it
   std::atomic<int> _hdz_rows{kHdzStripRows};  // set_hdz_strip_rows

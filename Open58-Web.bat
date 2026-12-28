@@ -1,5 +1,5 @@
 @echo off
-rem Double-click to start Open58 (open58-host.exe) and open the 1-4 feed Web UI in your browser.
+rem Double-click to start Open58 (open58-host.exe) and open the Web UI (1-9 feeds) in your browser.
 title Open58 Web
 setlocal
 set "HOST=%~dp0build\windows\open58-host.exe"

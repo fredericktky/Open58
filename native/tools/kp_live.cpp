@@ -21,7 +21,7 @@
 //   ... --strips [ROWS]                     the watched picture in strips as it is decoded (Radio::set_strips;
 //                                           ROWS: HDZero's strip size in picture rows, 10 unless given);
 //                                           --frames still writes whole pictures, each put together from its strips
-//   ... --no-hide                           HDZero: block hiding off (Radio::set_hide_blocks; on by default)
+//   ... --hide                              HDZero: block hiding on (Radio::set_hide_blocks; off by default)
 //   ... --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -framerate 60 -fflags nobuffer -i -
 //                                           (HDZero: 960x720 or 720x540)
 // Status JSON goes to stderr once a second.
@@ -123,7 +123,7 @@ int main(int argc, char **argv) {
   std::string rec_prefix;
   int rate = 1, watch_rate = 2;
   Diversity diversity = Diversity::One;
-  bool frames = false, strips = false, undc = true, hide = true;
+  bool frames = false, strips = false, undc = true, hide = false;
   int strip_rows = 0;
   int bus = -1;
   std::string port;
@@ -164,7 +164,8 @@ int main(int argc, char **argv) {
     else if (k == "--retune" && i + 2 < argc) { retune_s = std::atof(argv[++i]); retune_mhz = std::atof(argv[++i]); }
     else if (k == "--frames") frames = true;
     else if (k == "--no-undc") undc = false;
-    else if (k == "--no-hide") hide = false;
+    else if (k == "--hide") hide = true;
+    else if (k == "--no-hide") hide = false;  // (the default)
     else if (k == "--strips") {
       strips = true;
       if (i + 1 < argc && std::atoi(argv[i + 1]) > 0) strip_rows = std::atoi(argv[++i]);
@@ -182,7 +183,7 @@ int main(int argc, char **argv) {
                    "               | --watch MHZ [--kind analog|hdz] [--retune SECONDS MHZ]\n"
                    "               | --test RATE_SEL SECONDS]\n"
                    "               [--bus N] [--port P] [--auto-usb3] [--antennas 1|2|best] [--gain DB|auto]\n"
-                   "               [--record SECONDS PREFIX] [--frames] [--strips [ROWS]] [--no-hide] [-v]\n");
+                   "               [--record SECONDS PREFIX] [--frames] [--strips [ROWS]] [--hide] [-v]\n");
       return 2;
     }
   }

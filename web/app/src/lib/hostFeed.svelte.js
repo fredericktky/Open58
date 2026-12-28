@@ -3,6 +3,7 @@ import { parseStatus, pictureAspect } from './status.js';
 import { ANALOG, HDZERO, DIV_ONE, DIV_COMBINE, DIV_BEST } from './kinds.js';
 import { createCanvasRenderer } from './canvasRenderer.js';
 import { parseKpFrame } from './kpFrame.js';
+import { loadAntennas, saveAntennas } from './antennaPref.js';
 
 function loadLowLatPref() {
   try { return localStorage.getItem('kepyur-host:lowlat') === '1'; } catch { return false; }
@@ -36,10 +37,13 @@ export function createHostFeed(adapter, slotIndex) {
     aspect: 4 / 3,
     watched: null, // { hz, kind }
     pilots: [],
-    diversity: 'best', // 'one' | 'best' | 'combine' (default Best for lower CPU on both Analog and HDZero)
+    diversity: 'best', // 'one' | 'best' | 'combine': in use now (HostView sets it: setup.js)
+    ownAntennas: loadAntennas(adapter.bus, adapter.port ?? ''), // this adapter's own choice, '' = as all feeds
+    maxFps: 0, // HDZero pictures a second, 0 = all (setup.js maxFps)
+    light: true, // HDZero on an RTL8812BU: half the USB data (setup.js usbChoice)
     comb: true,
     smooth: true,
-    hide: true, // HDZero block hiding
+    hide: false, // HDZero block hiding
     lowLatency: loadLowLatPref(), // strip-by-strip low latency mode (KPST)
     paintedFps: 0,
     viewers: 0,
@@ -56,6 +60,9 @@ export function createHostFeed(adapter, slotIndex) {
     startSpectrum,
     idle,
     setDiversity,
+    setOwnAntennas,
+    setLight,
+    setMaxFps,
     setComb,
     setSmooth,
     setHide,
@@ -230,6 +237,8 @@ export function createHostFeed(adapter, slotIndex) {
       if (op.port) feed.port = op.port;
       feed.usb = op.text === 'USB 3' ? 3 : 2;
       await sendCmd(`diversity ${feed.diversity === 'best' ? DIV_BEST : feed.diversity === 'combine' ? DIV_COMBINE : DIV_ONE}`);
+      await sendCmd(`light ${feed.light ? 1 : 0}`);
+      await sendCmd(`maxfps ${feed.maxFps}`);
       await sendCmd(`comb ${feed.comb ? 1 : 0}`);
       await sendCmd(`smooth ${feed.smooth ? 1 : 0}`);
       await sendCmd(`hide ${feed.hide ? 1 : 0}`);
@@ -300,7 +309,27 @@ export function createHostFeed(adapter, slotIndex) {
     await sendCmd('idle');
   }
 
+  function setOwnAntennas(d) {
+    feed.ownAntennas = d;
+    saveAntennas(feed.bus, feed.port, d);
+  }
+
+  async function setLight(on) {
+    if (on === feed.light) return;
+    feed.light = on;
+    if (feed.state !== 'running') return;
+    await sendCmd(`light ${on ? 1 : 0}`);
+    if (feed.watched?.kind === HDZERO) await watch(feed.watched.hz, HDZERO);
+  }
+
+  async function setMaxFps(fps) {
+    if (fps === feed.maxFps) return;
+    feed.maxFps = fps;
+    if (feed.state === 'running') await sendCmd(`maxfps ${fps}`);
+  }
+
   async function setDiversity(d) {
+    if (d === feed.diversity) return;
     feed.diversity = d;
     if (feed.state !== 'running') return;
     await sendCmd(`diversity ${d === 'best' ? DIV_BEST : d === 'combine' ? DIV_COMBINE : DIV_ONE}`);

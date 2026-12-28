@@ -751,6 +751,11 @@ private:
         if (!args(on)) return;
         _radio->set_packed(on != 0);
         reply(op, true, on ? "on" : "off");
+      } else if (op == "maxfps") {  // HDZero: pictures a second at the most, 0 all (Radio::set_max_fps)
+        int fps = 0;
+        if (!args(fps)) return;
+        _radio->set_max_fps(fps);
+        reply(op, true, std::to_string(fps));
       } else if (op == "comb") {
         int on = 0;
         if (!args(on)) return;
@@ -976,7 +981,7 @@ void handle_client(kp::ws::Socket s, fs::path site_root, int bound_port, bool pr
 
   if (req.path == "/api/info") {
     kp::ws::send_http_text(s, 200, "OK", "application/json",
-                           std::string("{\"host\":\"open58-host\",\"version\":1,\"max_feeds\":4,\"obs\":true,\"arch\":\"") +
+                           std::string("{\"host\":\"open58-host\",\"version\":1,\"max_feeds\":9,\"obs\":true,\"arch\":\"") +
                                kBuildArch + "\"}");
     kp::ws::close_socket(s);
     return;

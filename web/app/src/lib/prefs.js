@@ -44,7 +44,7 @@ export function makePrefs(storage) {
     get smooth() { return bool('smooth', true); },
     set smooth(v) { write('smooth', !!v); },
     /** HDZero block hiding (off-grid channels: the boxes next to the adapter's DC hidden) */
-    get hide() { return bool('hide', true); },
+    get hide() { return bool('hide', false); },
     set hide(v) { write('hide', !!v); },
     /** Analog at 40 MS/s, the chip tuned beside the channel (off: 20 MS/s) */
     get rate40() { return bool('rate40', false); },
