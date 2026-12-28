@@ -1,14 +1,20 @@
 # Changelog
 
-## Unreleased
+## v0.2.0 — 2026-12-28
 
-- **MediaTek MT7921AU adapters in the Windows and Android apps, for HDZero without the boxes:** `0e8d:7961` and COMFAST's `3574:6211`, through
-  [BirriaSDR](https://github.com/luigifcruz/BirriaSDR). They tune to any frequency, so HDZero channels off the 5 MHz grid
-  (R1, R3, R5, R8 ...) should no longer show boxes. Confirmed on R5: next to an RTL8812BU on the same VTX, its picture was clean where
-  the other's was full of them. The other channels have not been compared yet. Tested on one adapter: streaming at 40 MS/s,
-  scanning, retuning, recording. Analog on R1 and R8 has been received
-  with it; analog always runs at 40 MS/s on it, whatever the setting. Not tested yet: the Android and Quest apps
-  with this adapter.
+**Clear HDZero video with a MediaTek MT7921AU adapter.** On R5, next to an RTL8812BU on the same VTX, its picture was
+clean where the other's was full of boxes ([pictures](https://github.com/fredericktky/Open58#clear-hdzero-video-with-the-mt7921au)).
+
+- **MT7921AU adapters in the Windows, Android and Quest apps:** `0e8d:7961` and COMFAST's `3574:6211` (untested), through
+  [BirriaSDR](https://github.com/luigifcruz/BirriaSDR). They tune to the exact frequency instead of in 5 MHz steps, so the
+  HDZero channels where the RTL8812BU shows boxes (R1, R3-R6, R8, L1-L4, L6-L8) should be clean.
+- **Tested on Windows with one adapter:** HDZero on R5, analog on R1 and R8, scanning and the spectrum view. The other HDZero
+  channels have not been compared yet.
+- **Not tested yet:** the Android and Quest apps with this adapter.
+- **What it needs:** a USB 3 port, the WinUSB driver on Windows (Zadig, once), and the charger plugged in on a laptop. It
+  receives with one antenna for now, and does not work in the web version.
+- Analog always runs at 40 MS/s on it, whatever the setting.
+- RTL8812BU adapters are supported as before.
 
 ## v0.1.0 — 2026-12-18
 
