@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "../../third_party/wifi-sdr-open58/iqdsp.h"
 #include "adapters.h"
 
 using namespace kp;
@@ -20,6 +21,21 @@ static AdapterInfo mk(int bus, const char *port, bool ss, uint16_t vid = 0x2357,
   a.speed_name = ss ? "USB 3" : "USB 2";
   a.model = adapter_model_name(vid, pid);
   return a;
+}
+
+// packed 40 MS/s: one raw ADC word becomes two in the usual layout, the earlier sample first
+static void test_unpack_raw8() {
+  const int8_t in[8] = {3, -4, 1, -2, 127, -128, 5, -6};  // A later, A earlier, B later, B earlier
+  uint8_t out[16];
+  wsdr::unpack_raw8(reinterpret_cast<const uint8_t *>(in), out, 1);
+  const auto field = [&](int word, int bit) {
+    uint64_t w = 0;
+    for (int b = 0; b < 8; b++) w |= uint64_t(out[8 * word + b]) << (8 * b);
+    const int v = int((w >> bit) & 0xFFF);
+    return v > 2047 ? v - 4096 : v;
+  };
+  assert(field(0, 0) == 7 && field(0, 12) == -14 && field(0, 24) == 35 && field(0, 36) == -42);
+  assert(field(1, 0) == 21 && field(1, 12) == -28 && field(1, 24) == 889 && field(1, 36) == -896);
 }
 
 static void test_sort_and_format() {
@@ -157,6 +173,7 @@ int main() {
   test_switch_usb2_only_port_fallback();
   test_switch_ignores_other_vid_pid();
   test_json_output();
+  test_unpack_raw8();
   std::puts("adapters_test: ok");
   return 0;
 }

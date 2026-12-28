@@ -1,6 +1,7 @@
 // What both systems share: the adapter, the bank queue, the DSP thread's loop, the scan's steps, recording, status.
 #include "radio.h"
 
+#include <cstdlib>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -103,7 +104,11 @@ void Radio::open(int fd, int bus, std::string port) {
   auto rx = make_rx_backend(log, fd, bus, port);
   wsdr::RxSettings s;
   s.freq = 5769e6;
+#ifdef _WIN32
+  s.rate_sel = 2;  // 20 MS/s until a watch or a scan asks: at 40 an idle adapter took USB time from the others on its hub
+#else
   s.rate_sel = 1;  // 40 MS/s
+#endif
   s.wide = true;
   s.agc = true;  // (the first tune sets the gain the system it is for wants)
 #ifndef __EMSCRIPTEN__  // (WebUSB reads are queued from JavaScript; not tried there)
@@ -279,6 +284,16 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
   _qcv.notify_one();
 }
 
+// Windows only so far (not tried on Android or in the browser); KEPYUR_NO_PACK=1 goes back to 12-bit samples.
+static bool packed_40() {
+#ifdef _WIN32
+  static const bool on = std::getenv("KEPYUR_NO_PACK") == nullptr;
+  return on;
+#else
+  return false;
+#endif
+}
+
 void Radio::tune(double hz, int rate_sel, Kind kind) {
   wsdr::RxSettings s = _rx->settings();
   s.freq = hz;
@@ -306,6 +321,11 @@ void Radio::tune(double hz, int rate_sel, Kind kind) {
                   : _mode == Mode::Watch ? std::min(_again.db(), _gain_max > 0 ? _gain_max : 99.0) : kGainScan;
     if (!s.agc && _gain_db >= kGainAuto && _mode != Mode::Watch) s.gain_db += _scan_boost;
     _gain_now = s.agc ? -1 : s.gain_db;
+    // 40 MS/s packed (half the USB data): two 8812BUs behind one 10 Gbps hub then stream with next to nothing lost,
+    // where they lost 10 to 25 % (docs/WINDOWS-MULTI-ADAPTER.md). Only an HDZero
+    // watch and the stream test: without the chip's channel filter a signal 37 MHz away folds to 3 MHz. A packed scan
+    // with a strong VTX on R2 listed R1 and R3 too (2026-12-29; perhaps that, but the usual mode lists ghosts as well).
+    s.packed = packed_40() && _packed && ((_mode == Mode::Watch && kind == Kind::Hdz) || _mode == Mode::Test);
   }
   KP_LOGD("radio: tune %.0f MHz at %.0f MS/s (%s)", hz / 1e6, wsdr::Receiver::rate_of(rate_sel) / 1e6,
           kind == Kind::Hdz ? "HDZero" : "analog");  // (debug: a scan tunes many times a second)

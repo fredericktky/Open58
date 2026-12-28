@@ -14,6 +14,7 @@ add_compile_options(${KP_EXC} -msimd128)
 set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 add_subdirectory(${ROOT}/third_party/wifi-sdr wifi-sdr EXCLUDE_FROM_ALL)
+include(${ROOT}/third_party/wifi-sdr-open58/apply.cmake)
 # the stream's bulk-IN reads queued from JavaScript (wifi-sdr bulkin_js.h; worker.js wsdrBulkStart/Stop): libusb's
 # proxied transfers missed the chip's deadline at 20 MS/s (90.8 % of banks, 11 restarts in 20 s; this: 100 %, 0)
 target_compile_definitions(wsdrcore PRIVATE WSDR_JS_BULKIN)

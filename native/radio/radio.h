@@ -110,6 +110,8 @@ public:
   // HDZero: block hiding (hdz::FrontEnd::set_hide_blocks: units spoilt next to the adapter's DC on a channel off the
   // 5 MHz grid hidden, docs/HDZERO-OFF-GRID-CHANNELS.md), at once. On by default.
   void set_hide_blocks(bool on) { _hide_blocks = on; }
+  // HDZero on an 8812BU (Windows): packed samples, half the USB data (RxSettings::packed). From the next watch.
+  void set_packed(bool on) { _packed = on; }
   // Low latency: the picture goes to the FrameSink in strips as it is decoded (Frame::y0, y1: analog 32 field
   // lines at a time, PictureOpts::strips; HDZero kHdzStripRows picture rows), from the next field or frame on.
   // For a sink that puts a strip on the screen at once: through a queue that shows every picture in turn it only costs.
@@ -288,6 +290,7 @@ private:
   std::atomic<bool> _stop{false};
   std::atomic<bool> _strips{false};   // set_strips
   std::atomic<bool> _hide_blocks{true};  // set_hide_blocks
+  std::atomic<bool> _packed{true};       // set_packed
   std::atomic<bool> _smooth{true};    // set_smooth_lines
   std::atomic<bool> _picture_poor{false};  // the watched system's PictureGrade, as its decode thread last set it
   std::atomic<int> _hdz_rows{kHdzStripRows};  // set_hdz_strip_rows

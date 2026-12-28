@@ -109,6 +109,22 @@ Keep the Svelte UI (`web/app`), swap WebUSB for a local native helper.
 
 Done when: the laptop shows N windows, each with the phone app's screens, each driving its own adapter.
 
+## Packed 40 MS/s: two T4Us on one hub (2026-12-29)
+
+Behind one 10 Gbps hub two T4U v3 lost 10 to 25 % of the banks at 40 MS/s: each bank must leave the chip within
+204.8 us, and there it took 201 to 208 (one adapter alone: 188). On Windows, HDZero watches and the stream test now ask
+the RTL8812BU for packed samples (`RxSettings::packed`): the raw ADC, 8 bits instead of 12, two samples a word. Both
+antennas stay, each adapter sends 160 MB/s instead of 320, and a bank has 409.6 us.
+
+- Measured with both on the hub: 20 s with ~0.2 % and ~0.01 % of the banks lost, no restarts; one HDZero VTX (R2 and
+  R5, 540p90) at 90 fps on both at once, where the usual mode gave 0 to 3 fps.
+- Costs: less headroom for a strong signal, and no digital channel filter, so what the analog filter leaves of a
+  signal 26 MHz or more away folds in: a scan in this mode with one strong VTX on R2 listed R1 and R3 as well (EVM
+  about -7 dB). That may be folding, but a scan in the usual mode with no VTX on also listed two ghosts (about -5 dB).
+  A real second pilot on a neighbouring channel, long range and long runs: not tested.
+- Scans and analog watches keep the usual mode. `KEPYUR_NO_PACK=1` in the environment turns packing off.
+- `kp_live --test` counts dropped banks as received (they go on as zeros): the "dropped (N this run)" lines tell.
+
 ## Step 3: limits to plan around
 
 See [WINDOWS-PERFORMANCE.md](WINDOWS-PERFORMANCE.md) for live Ryzen 7 5800H CPU measurements, 10 Gbps hub bandwidth math, and GPU/optimization notes.

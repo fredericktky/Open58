@@ -743,6 +743,11 @@ private:
         if (!args(on)) return;
         _radio->set_hide_blocks(on != 0);
         reply(op, true, on ? "on" : "off");
+      } else if (op == "light") {  // HDZero: packed samples 0|1, from the next watch (Radio::set_packed)
+        int on = 1;
+        if (!args(on)) return;
+        _radio->set_packed(on != 0);
+        reply(op, true, on ? "on" : "off");
       } else if (op == "comb") {
         int on = 0;
         if (!args(on)) return;
