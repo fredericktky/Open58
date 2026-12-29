@@ -40,6 +40,8 @@
 #include "mode.h"
 #include "resample.h"
 #include "select.h"
+#include "hdz2/cuda_blocks.h"
+#include "hdz2/frontend.h"
 #endif
 
 namespace kp {
@@ -111,6 +113,9 @@ public:
   // HDZero: block hiding (hdz::FrontEnd::set_hide_blocks: units spoilt next to the adapter's DC on a channel off the
   // 5 MHz grid hidden, docs/HDZERO-OFF-GRID-CHANNELS.md), at once. On by default.
   void set_hide_blocks(bool on) { _hide_blocks = on; }
+  // HDZero: which decoder, at once (the picture is back within a tenth of a second): fpvDROID's newer one (dsp/hdz2), or
+  // Open58's own (dsp/hdz, the default). The newer always repairs the blocks received badly: set_hide_blocks is not its.
+  void set_newer_hdz(bool on) { _want_newer = on; }
   // HDZero on an 8812BU (Windows): packed samples, half the USB data (RxSettings::packed). From the next watch.
   void set_packed(bool on) { _packed = on; }
   // HDZero: about this many pictures a second at the most, the rest thrown away before they are decoded (0: all). Every
@@ -269,6 +274,7 @@ private:
   double _scan_boost = 0;               // RxBackend::scan_boost_db
   bool _analog_at_40 = false;           // RxBackend::analog_at_40
   bool _clean_centre = false;            // RxBackend::clean_centre
+  bool _filters_dc = true;               // RxBackend::filters_dc
   std::atomic<double> _beside{0};       // tune(): the carrier from the frequency the chip was asked for (Hz)
   std::atomic<int> _ants{1};            // antennas the watch listens to (DSP thread writes)
   std::atomic<int> _ant_active{-1};     // Best: the antenna receiving now (DSP thread writes); -1: not a Best watch
@@ -305,6 +311,7 @@ private:
   std::atomic<bool> _strips{false};   // set_strips
   std::atomic<bool> _hide_blocks{false};  // set_hide_blocks
   std::atomic<bool> _packed{true};       // set_packed
+  std::atomic<bool> _want_newer{false};  // set_newer_hdz
   std::atomic<int> _max_fps{0};          // set_max_fps
   std::atomic<bool> _coded{false};       // set_coded
   uint32_t _fps_n = 0;                   // on_cells: pictures since the last one kept
@@ -478,11 +485,17 @@ private:
                         // progress is lost (frontend_loop -> EBatch::hole)
     // the whole front end on the GPU: many banks' samples, each antenna's (raw_b: null with one), no y
     std::unique_ptr<hdz::cuda::IqBatch> raw, raw_b;
+    // the newer decoder's (dsp/hdz2): samples as they came, in raw where the GPU takes them, else in iq_a and iq_b; lost:
+    // which are placeholders for lost ones
+    bool newer = false;
+    std::vector<int16_t> iq_a;
+    std::vector<hdz2::LostSpan> lost;
+    size_t pairs() const { return raw ? raw->size() / 2 : iq_a.size() / 2; }
   };
   static constexpr size_t kFrontEndQueue = 256;  // ~50 ms, a bank a block
   // ... in blocks like this one: a raw block holds many banks, and so many fewer make the 50 ms
   static size_t most_queued(const FBlock &b) {
-    const size_t banks = b.raw ? b.raw->size() / (2 * 8192) : 1;
+    const size_t banks = b.raw || b.newer ? b.pairs() / 8192 : 1;
     return std::max<size_t>(3, kFrontEndQueue / std::max<size_t>(1, banks));
   }
   std::thread _frontend;
@@ -524,6 +537,7 @@ private:
     uint64_t watch;
     const hdz::Mode *mode;  // (mode.h's own: they stay)
     int row0, row1;  // the picture rows the cells are of: from row0's first
+    const hdz2::Mode *newer = nullptr;  // the mode as the newer decoder has it: the cells are its
   };
   static constexpr size_t kDecodeQueue = 4;  // frames (in strips: as many rows)
   std::thread _hdecoder;
@@ -541,6 +555,17 @@ private:
   void collect_gpu_resample();
   void flush_gpu_resample(bool sync_now = false);
   void flush_gpu_full();
+  bool gather_raw(std::unique_ptr<hdz::cuda::IqBatch> &r, const std::vector<int16_t> &v);
+  // the newer decoder: a bank on its way to the front-end thread, and what that does with the banks (many at a time)
+  void watch_newer(Bank &b, Clock::time_point t_in);
+  void flush_newer();
+  void run_newer(hdz2::FrontEnd &fe, FBlock &blk);
+  bool _newer = false;      // this watch's decoder
+  bool _newer_gpu = false;  // ... on the GPU
+  size_t _newer_pairs = 0;  // gathered so far, and of those the placeholders
+  std::vector<hdz2::LostSpan> _newer_lost;
+  size_t _lost_run = 0;     // lost banks in a row
+  const hdz2::Mode *_cells_newer = nullptr;  // front-end thread: the mode of the cells it gives (on_cells)
   std::unique_ptr<hdz::Resampler> _rs;
   std::unique_ptr<hdz::cuda::Resampler> _cuda_rs;
   bool _gpu_full = false;

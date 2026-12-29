@@ -105,6 +105,9 @@ class Runtime {
   static Runtime *get();
 
   bool ensure_ctx() const;
+  // Another decoder's kernels, from their PTX, and one of them by its name; null: they do not load.
+  CUmodule module(const char *ptx) const;
+  CUfunction function(CUmodule m, const char *name) const;
   void name_thread(const char *name) const;  // the calling thread's, for profilers
   const Info &info() const { return info_; }
   const Kernels &kernels() const { return fn_; }

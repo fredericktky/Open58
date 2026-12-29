@@ -44,7 +44,8 @@ export function createHostFeed(adapter, slotIndex) {
     light: true, // HDZero on an RTL8812BU: half the USB data (setup.js usbChoice)
     comb: true,
     smooth: true,
-    hide: false, // HDZero block hiding
+    hide: false, // HDZero block hiding (Open58's decoder)
+    newer: true, // HDZero: fpvDROID's newer decoder (setup.js newerDecoder)
     lowLatency: loadLowLatPref(), // strip-by-strip low latency mode (KPST)
     paintedFps: 0,
     viewers: 0,
@@ -64,6 +65,7 @@ export function createHostFeed(adapter, slotIndex) {
     setOwnAntennas,
     setLight,
     setMaxFps,
+    setNewer,
     setComb,
     setSmooth,
     setHide,
@@ -252,6 +254,7 @@ export function createHostFeed(adapter, slotIndex) {
       await sendCmd(`diversity ${feed.diversity === 'best' ? DIV_BEST : feed.diversity === 'combine' ? DIV_COMBINE : DIV_ONE}`);
       await sendCmd(`light ${feed.light ? 1 : 0}`);
       await sendCmd(`maxfps ${feed.maxFps}`);
+      await sendCmd(`decoder ${feed.newer ? 1 : 0}`);
       await sendCmd(`comb ${feed.comb ? 1 : 0}`);
       await sendCmd(`smooth ${feed.smooth ? 1 : 0}`);
       await sendCmd(`hide ${feed.hide ? 1 : 0}`);
@@ -341,6 +344,12 @@ export function createHostFeed(adapter, slotIndex) {
     if (fps === feed.maxFps) return;
     feed.maxFps = fps;
     if (feed.state === 'running') await sendCmd(`maxfps ${fps}`);
+  }
+
+  async function setNewer(on) {
+    if (on === feed.newer) return;
+    feed.newer = on;
+    if (feed.state === 'running') await sendCmd(`decoder ${on ? 1 : 0}`);
   }
 
   async function setDiversity(d) {

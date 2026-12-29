@@ -34,10 +34,13 @@ set(HDZ_DSP_SOURCES dsp/hdz/tables.cpp dsp/hdz/blocks.cpp dsp/hdz/resample.cpp d
   dsp/hdz/datalink.cpp dsp/hdz/hdz.cpp dsp/hdz/select.cpp dsp/hdz/channel.cpp dsp/hdz/prefix.cpp dsp/hdz/doubt.cpp
   dsp/hdz/cuda_runtime.cpp dsp/hdz/cuda_scheduler.cpp dsp/hdz/cuda_blocks.cpp dsp/hdz/cuda_resample.cpp
   dsp/hdz/cuda_equalize.cpp dsp/hdz/cuda_split80.cpp dsp/hdz/cuda_frontend.cpp)
+# ... and fpvDROID's newer one beside it (dsp/hdz2/README.open58.md): the radio takes either (Radio::set_hdz_decoder)
+file(GLOB HDZ2_DSP_SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS dsp/hdz2/*.cpp)
+set(HDZ_DSP_SOURCES ${HDZ_DSP_SOURCES} ${HDZ2_DSP_SOURCES})
 # -ffast-math lets complex multiplies inline (no NaN-checking __mulsc3) and float sums vectorise
 set_source_files_properties(${HDZ_DSP_SOURCES} PROPERTIES COMPILE_OPTIONS "-O3;-ffast-math")
 add_library(hdz_dsp STATIC ${HDZ_DSP_SOURCES})
-target_include_directories(hdz_dsp PUBLIC dsp/hdz)
+target_include_directories(hdz_dsp PUBLIC dsp/hdz dsp)
 target_compile_options(hdz_dsp PRIVATE -Wall -Wextra)
 if(UNIX AND NOT ANDROID AND NOT APPLE)
   target_link_libraries(hdz_dsp PUBLIC ${CMAKE_DL_LIBS})
@@ -99,6 +102,9 @@ target_compile_options(kp_replay PRIVATE -O2 -Wall)
 add_executable(hdz_replay tools/hdz_replay.cpp)
 target_link_libraries(hdz_replay PRIVATE hdz_dsp)
 target_compile_options(hdz_replay PRIVATE -O2 -Wall -Wextra)
+add_executable(hdz_compare tools/hdz_compare.cpp)  # the two HDZero decoders on one recording
+target_link_libraries(hdz_compare PRIVATE hdz_dsp)
+target_compile_options(hdz_compare PRIVATE -O2 -Wall -Wextra)
 
 # ---- desktop tools and tests: ctest -L kp (wifi-sdr / devourer register their own, which are not built here) ----
 if(NOT ANDROID)
@@ -228,6 +234,25 @@ if(NOT ANDROID)
   target_compile_options(kp_hdz_rules_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME hdz_rules COMMAND kp_hdz_rules_tests)
   set_tests_properties(hdz_rules PROPERTIES LABELS kp)
+
+  # The newer decoder (dsp/hdz2): fpvDROID's own tests of it, and its GPU version against the CPU's
+  set(H2 tests/hdz2)
+  set(_kp_hdz2_tests hdz_samples hdz_blocks hdz_hide hdz_rules hdz_link hdz_cuda)
+  foreach(t hdz ${_kp_hdz2_tests})
+    string(REPLACE "hdz_" "hdz2_" n ${t}_tests)
+    string(REPLACE "hdz_tests" "hdz2_tests" n ${n})
+    add_executable(kp_${n} ${H2}/${t}_tests.cpp)
+    target_include_directories(kp_${n} PRIVATE ${H2} dsp/hdz2)
+    target_link_libraries(kp_${n} PRIVATE hdz_dsp)
+    target_compile_options(kp_${n} PRIVATE -O2 -Wall -Wextra)
+  endforeach()
+  target_sources(kp_hdz2_tests PRIVATE ${H2}/osd_draw.cpp)
+  kp_case_tests(hdz2 kp_hdz2_tests)
+  kp_case_tests(hdz2_samples kp_hdz2_samples_tests)
+  foreach(t blocks hide rules link cuda)
+    add_test(NAME hdz2_${t} COMMAND kp_hdz2_${t}_tests)
+    set_tests_properties(hdz2_${t} PROPERTIES LABELS kp)
+  endforeach()
 
   # The other HDZero checks read kepyur-hd's recordings and Python reference (89 GB, not in any repository): they are
   # only there where that directory is

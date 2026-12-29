@@ -1,6 +1,7 @@
 // host_bench: takes the pictures of every adapter open58-host (or open58-sim) lists, as a browser would but drawing
 // nothing, and prints each feed's pictures a second, their age, the data and the host's CPU (cycles, not ticks).
-//   host_bench PORT HZ SECONDS [HOST_PID] [--feeds N] [--maxfps N] [--coded] [--lowlat] [--antennas 0|1|2]
+//   host_bench PORT HZ SECONDS [HOST_PID] [--feeds N] [--maxfps N] [--coded] [--lowlat] [--antennas 0|1|2] [--decoder 0|1]
+// HZ: one for every feed, or each feed's own (5658000000,5695000000): the last goes on for the rest.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -36,11 +37,12 @@ int main(int argc, char **argv) {
   const int port = std::atoi(argv[1]);
   const std::string hz = argv[2];
   const double seconds = std::atof(argv[3]);
-  int feeds = 99, div = 0, maxfps = 0, fmt = 0, low = 0; unsigned long pid = 0;
+  int feeds = 99, dec = 0, div = 0, maxfps = 0, fmt = 0, low = 0; unsigned long pid = 0;
   for (int i = 4; i < argc; i++) {
     if (!std::strcmp(argv[i], "--feeds")) feeds = std::atoi(argv[++i]);
     else if (!std::strcmp(argv[i], "--maxfps")) maxfps = std::atoi(argv[++i]);
     else if (!std::strcmp(argv[i], "--coded")) fmt = 1;
+    else if (!std::strcmp(argv[i], "--decoder")) dec = std::atoi(argv[++i]);  // HDZero: 1 the newer
     else if (!std::strcmp(argv[i], "--lowlat")) low = 1;
     else if (!std::strcmp(argv[i], "--antennas")) div = std::atoi(argv[++i]);  // 0 one, 1 both together, 2 the better
     else pid = std::strtoul(argv[i], nullptr, 10);
@@ -71,9 +73,11 @@ int main(int argc, char **argv) {
     send_all(s, up.data(), up.size());
     std::string head; char c;
     while (head.find("\r\n\r\n") == std::string::npos && ::recv(s, &c, 1, 0) == 1) head += c;
-    say(s, "open"), say(s, "diversity " + std::to_string(div)), say(s, "maxfps " + std::to_string(maxfps)), say(s, "hide 1"), say(s, "lowlat " + std::to_string(low));
+    say(s, "open"), say(s, "diversity " + std::to_string(div)), say(s, "maxfps " + std::to_string(maxfps)), say(s, "hide 1"), say(s, "decoder " + std::to_string(dec)), say(s, "lowlat " + std::to_string(low));
     if (fmt) say(s, "pixels 0");
-    say(s, "watch " + hz + " 1");
+    std::string mine = hz;
+    for (size_t i = 0; i < k && mine.find(',') != std::string::npos; i++) mine = mine.substr(mine.find(',') + 1);
+    say(s, "watch " + mine.substr(0, mine.find(',')) + " 1");
     std::vector<uint8_t> buf; Clock::time_point last{};
     for (;;) {
       uint8_t hd[2], ext[8];

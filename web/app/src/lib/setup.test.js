@@ -1,8 +1,22 @@
 import { describe as group, expect, it } from 'vitest';
-import { antennasFor, autoAntennas, describe, dualTooFar, fillScreens, isDual, lightUsb, loadDual, loadFpsPref, loadUsbPref, maxFps, usbChoice } from './setup.js';
+import { antennasFor, autoAntennas, describe, dualTooFar, fillScreens, isDual, lightUsb, loadDecoder, loadDual, loadFpsPref, newerDecoder, loadUsbPref, maxFps, usbChoice } from './setup.js';
 
 const t4u = (slot, bus, port) => ({ slot, bus, port, model: 'TP-Link Archer T4U v3' });
 const mt = (slot, bus, port) => ({ slot, bus, port, model: 'MediaTek MT7921AU' });
+
+group('the HDZero decoder', () => {
+  it('is the newer one until another is chosen', () => {
+    expect(loadDecoder({ getItem: () => null })).toBe('fpvdroid');
+    expect(loadDecoder({ getItem: () => 'nonsense' })).toBe('fpvdroid');
+    expect(loadDecoder({ getItem: () => 'open58' })).toBe('open58');
+    expect(loadDecoder({ getItem: () => 'both' })).toBe('both');
+  });
+  it('side by side gives every second screen the newer one', () => {
+    expect([0, 1, 2, 3].map((s) => newerDecoder('both', s))).toEqual([false, true, false, true]);
+    expect([0, 1].map((s) => newerDecoder('fpvdroid', s))).toEqual([true, true]);
+    expect([0, 1].map((s) => newerDecoder('open58', s))).toEqual([false, false]);
+  });
+});
 
 group('automatic setup', () => {
   it('eases off as adapters are added', () => {

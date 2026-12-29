@@ -71,6 +71,8 @@ bool available() { return false; }
 Info info() { return {false, enabled(), {}, 0, 0, 0}; }
 Runtime *Runtime::get() { return nullptr; }
 bool Runtime::ensure_ctx() const { return false; }
+CUmodule Runtime::module(const char *) const { return nullptr; }
+CUfunction Runtime::function(CUmodule, const char *) const { return nullptr; }
 void Runtime::name_thread(const char *) const {}
 bool Runtime::alloc(CUdeviceptr &, size_t) const { return false; }
 void Runtime::free(CUdeviceptr &) const {}
@@ -408,6 +410,22 @@ bool Runtime::ensure_ctx() const {
   if (api_->cuCtxSetCurrent(ctx_) != 0) return false;
   bound = ctx_;
   return true;
+}
+
+CUmodule Runtime::module(const char *ptx) const {
+  if (!ensure_ctx()) return nullptr;
+  CUmodule m = nullptr;
+  char err[4096] = {};
+  int opts[2] = {5, 6};  // CU_JIT_ERROR_LOG_BUFFER, and its size
+  void *vals[2] = {err, reinterpret_cast<void *>(sizeof err)};
+  const CUresult rc = api_->cuModuleLoadDataEx ? api_->cuModuleLoadDataEx(&m, ptx, 2, opts, vals) : api_->cuModuleLoadData(&m, ptx);
+  if (rc != 0) std::fprintf(stderr, "hdz cuda: PTX load failed (rc=%d): %s\n", rc, err);
+  return rc == 0 ? m : nullptr;
+}
+
+CUfunction Runtime::function(CUmodule m, const char *name) const {
+  CUfunction f = nullptr;
+  return ensure_ctx() && api_->cuModuleGetFunction(&f, m, name) == 0 ? f : nullptr;
 }
 
 bool Runtime::alloc(CUdeviceptr &p, size_t bytes) const {

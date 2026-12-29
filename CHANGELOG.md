@@ -12,6 +12,10 @@
 - **Six HDZero feeds with an NVIDIA card (Windows).** The card decodes them (CUDA, on by itself), and the browser gets the
   pictures still compressed. Six simulated 540p90 feeds: about 82 fps each on an RTX 3050 laptop, where they had about 20. Not
   tested with six real adapters yet.
+- **The Windows app uses fpvDROID's newer HDZero decoder**, on the CPU or an NVIDIA card. On four 540p90 recordings
+  its typical picture had 1 to 7 broken blocks where Open58's had 1 to 30, and the first picture came after 0.05 s instead of 0.2 to
+  0.36 s. It takes more from the CPU: about 0.5 core a screen without an NVIDIA card,
+  where Open58's takes 0.35. Settings → Advanced → HDZero decoder goes back to Open58's, or shows both side by side.
 - **30 fps for many feeds.** HDZero pictures nobody needs are thrown away before they are decoded and drawn: automatic from
   three feeds on without an NVIDIA card, full speed for a feed shown alone.
 - **Experimental: one MT7921AU as two feeds** on neighbouring channels (Settings → Dual mode), from 80 MS/s. All MT7921AU

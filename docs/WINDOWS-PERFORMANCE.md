@@ -75,6 +75,18 @@ Each RTL8812BU sends **8 bytes per sample** (both antennas' I/Q):
 - **Switches:** `--no-cuda` or `KEPYUR_NO_CUDA=1`; `KEPYUR_CUDA_STAGES=blocks|resample|equalize|split|full|all`;
   `KEPYUR_CUDA_DEVICE=N`; `KEPYUR_SCHED_STAT=1` prints the scheduler's batches.
 
+### The two HDZero decoders (Settings → Advanced; `hdz_compare`, `host_bench --decoder 0|1`; 2026-12-29, the same PC)
+
+One antenna, 540p90. CPU in cores, for one feed's decoding, and for the whole host with six simulated ones, coded pictures:
+
+| | Open58's | fpvDROID's newer |
+|---|---|---|
+| On the CPU | 0.35 to 0.39 | 0.45 to 0.6 |
+| With CUDA | 0.09 to 0.11 | 0.14 to 0.17 |
+| Six feeds with CUDA | 1.2, 87 fps each | 1.3, 84 to 87 fps each |
+
+The newer one asks the GPU twice a batch instead of once: what decides stays on the CPU (`native/dsp/hdz2/cuda_push.inc`).
+
 ### Six HDZero feeds (Ryzen 7 5800H, RTX 3050 Laptop, 2 x 8 GB DDR4-3200; 2026-12-29)
 
 **Simulated:** `open58-sim`, the real host with made-up adapters that play `rec/vtx-540p90.cs16` (540p90) in real time, AVX2

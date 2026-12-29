@@ -86,6 +86,22 @@ export function saveFpsPref(v, store = globalThis.localStorage) {
   try { store.setItem(FPS_KEY, v); } catch {}
 }
 
+/** HDZero's decoder: fpvDROID's newer one ('fpvdroid', the default), Open58's ('open58'), or one screen each to compare them ('both'). */
+export const DECODERS = [
+  { id: 'fpvdroid', title: 'fpvDROID (newer)' },
+  { id: 'open58', title: 'Open58' },
+  { id: 'both', title: 'Side by side' },
+];
+/** Whether a screen uses the newer one: side by side, every second screen does. */
+export const newerDecoder = (pref, slot) => pref === 'fpvdroid' || (pref === 'both' && slot % 2 === 1);
+export const DECODER_KEY = 'kepyur-host:decoder';
+export function loadDecoder(store = globalThis.localStorage) {
+  try { const v = store.getItem(DECODER_KEY); return DECODERS.some((d) => d.id === v) ? v : 'fpvdroid'; } catch { return 'fpvdroid'; }
+}
+export function saveDecoder(v, store = globalThis.localStorage) {
+  try { store.setItem(DECODER_KEY, v); } catch {}
+}
+
 export const DUAL_KEY = 'kepyur-host:dual';
 /** The MT7921AU's dual mode as chosen here: true, false, or null when never chosen (the app's own start setting holds). */
 export function loadDual(store = globalThis.localStorage) {

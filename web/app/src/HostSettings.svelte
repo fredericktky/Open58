@@ -1,17 +1,17 @@
 <script>
   // The Windows app's settings: one choice most people never touch, the rest under Advanced.
   import Toggle from './widgets/Toggle.svelte';
-  import { SETUPS, describe, hasMt, hasRtl, isDual } from './lib/setup.js';
+  import { DECODERS, SETUPS, describe, hasMt, hasRtl, isDual } from './lib/setup.js';
 
   let {
-    feeds, setup, cores, usbPref, fpsPref, onfps, dualBusy = false, dualWanted = false, ondual, showStats = $bindable(false), obsOnly = $bindable(false), busy = false,
+    feeds, setup, cores, usbPref, fpsPref, onfps, decoder, ondecoder, dualBusy = false, dualWanted = false, ondual, showStats = $bindable(false), obsOnly = $bindable(false), busy = false,
     viewers = 0, onsetup, onusb, onreset, onrefresh, onobs, onclose,
   } = $props();
 
   const picture = [
     { key: 'comb', set: 'setComb', title: 'Colour filter', note: 'Analog NTSC: removes rainbow colours from fine detail.' },
     { key: 'smooth', set: 'setSmooth', title: 'Smooth lines', note: 'Analog: softens jagged edges.' },
-    { key: 'hide', set: 'setHide', title: 'Hide broken blocks', note: 'HDZero: tries to cover the small boxes some channels show. The result varies, so it is off.' },
+    { key: 'hide', set: 'setHide', title: 'Hide broken blocks', note: 'HDZero, Open58\'s decoder: tries to cover the small boxes some channels show. The result varies, so it is off.' },
     { key: 'lowLatency', set: 'setLowLatency', title: 'Low latency', note: 'About 15 ms quicker. Fast motion can show a seam across the picture.' },
   ];
   const isOn = (k) => feeds.length > 0 && feeds.every((f) => f[k]);
@@ -96,7 +96,13 @@
 
     <details>
       <summary>Advanced</summary>
-      {#each picture as p}
+      <div class="row">
+        <span class="txt"><b>HDZero decoder</b><small>The newer one shows far fewer broken boxes, and works the PC a little harder. Side by side gives Open58's to screens 1, 3 and so on: put screens 1 and 2 on the same pilot to compare.</small></span>
+        <select aria-label="HDZero decoder" value={decoder} onchange={(e) => ondecoder(e.currentTarget.value)}>
+          {#each DECODERS as d}<option value={d.id}>{d.title}</option>{/each}
+        </select>
+      </div>
+      {#each picture.filter((p) => p.key !== 'hide' || decoder !== 'fpvdroid') as p}
         <div class="row">
           <span class="txt"><b>{p.title}</b><small>{p.note}</small></span>
           <Toggle label={p.title} checked={isOn(p.key)} disabled={!feeds.length} onchange={(v) => { for (const f of feeds) f[p.set](v); }} />

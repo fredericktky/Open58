@@ -32,7 +32,9 @@ add_library(kepyur_hdz STATIC ${ROOT}/native/dsp/hdz/tables.cpp ${ROOT}/native/d
   ${ROOT}/native/dsp/hdz/cuda_blocks.cpp ${ROOT}/native/dsp/hdz/cuda_resample.cpp
   ${ROOT}/native/dsp/hdz/cuda_equalize.cpp ${ROOT}/native/dsp/hdz/cuda_split80.cpp
   ${ROOT}/native/dsp/hdz/cuda_frontend.cpp)
-target_include_directories(kepyur_hdz PUBLIC ${ROOT}/native/dsp/hdz)
+file(GLOB HDZ2_SOURCES CONFIGURE_DEPENDS ${ROOT}/native/dsp/hdz2/*.cpp)  # the newer decoder (its GPU part is empty here)
+target_sources(kepyur_hdz PRIVATE ${HDZ2_SOURCES})
+target_include_directories(kepyur_hdz PUBLIC ${ROOT}/native/dsp/hdz ${ROOT}/native/dsp)
 target_link_libraries(kepyur_hdz PUBLIC kepyur_dsp)
 target_compile_options(kepyur_hdz PRIVATE -O3 -ffast-math)
 

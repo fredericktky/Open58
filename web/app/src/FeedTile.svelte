@@ -179,6 +179,7 @@
       <span>USB {feed.usb}</span>
       {#if feed.mac}<span>{feed.mac}</span>{/if}
       <span>paint {feed.paintedFps} fps</span>
+      {#if feed.raw.hdz_decoder}<span>{feed.raw.hdz_decoder === 'fpvdroid' ? 'fpvDROID decoder' : 'Open58 decoder'}</span>{/if}
       {#if watchInfo?.latencyMs}<span>lat {watchInfo.latencyMs.toFixed(1)} ms</span>{/if}
       <span>drop {feed.raw.dropped ?? 0}</span>
       <span>rst {feed.raw.restarts ?? 0}</span>

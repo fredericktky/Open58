@@ -6,7 +6,7 @@
   import HostSettings from './HostSettings.svelte';
   import { createHostFeed } from './lib/hostFeed.svelte.js';
   import { loadSetup, saveAntennasForAll } from './lib/antennaPref.js';
-  import { antennasFor, dualTooFar, fillScreens, isDual, loadDual, loadFpsPref, loadUsbPref, maxFps, saveDual, saveFpsPref, saveUsbPref, showsPilot, usbChoice } from './lib/setup.js';
+  import { antennasFor, dualTooFar, fillScreens, isDual, loadDual, loadDecoder, loadFpsPref, loadUsbPref, maxFps, saveDual, saveDecoder, newerDecoder, saveFpsPref, saveUsbPref, showsPilot, usbChoice } from './lib/setup.js';
   import { bandGrid, hdzeroUses, channelLabel } from './lib/channels.js';
   import { ANALOG, HDZERO } from './lib/kinds.js';
 
@@ -38,12 +38,14 @@
   let setup = $state(loadSetup());
   let usbPref = $state(loadUsbPref());
   let fpsPref = $state(loadFpsPref());
+  let decoder = $state(loadDecoder());
   $effect(() => {
     const all = antennasFor(setup, feeds.length, cores);
     for (const f of feeds) {
       f.setDiversity(f.ownAntennas || all).catch(() => {});
       f.setLight(usbChoice(usbPref, f, feeds)).catch(() => {});
       f.setMaxFps(maxFps(fpsPref, feeds.length, soloSlot === f.slot, !!hostGpu)).catch(() => {});
+      f.setNewer(newerDecoder(decoder, f.slot)).catch(() => {});
     }
   });
   function chooseSetup(id) {
@@ -75,9 +77,14 @@
     saveFpsPref(v);
     fpsPref = v;
   }
+  function chooseDecoder(v) {
+    saveDecoder(v);
+    decoder = v;
+  }
   function resetSettings() {
     chooseSetup('auto');
     chooseFps('auto');
+    chooseDecoder('fpvdroid');
     if (feeds.some(isDual)) chooseDual(false);
     chooseUsb('auto');
     for (const f of feeds) { f.setComb(true); f.setSmooth(true); f.setHide(false); f.setLowLatency(false); }
@@ -437,7 +444,7 @@
   {/if}
 
   {#if settingsOpen}
-    <HostSettings {feeds} {setup} {cores} {usbPref} {fpsPref} onfps={chooseFps} {dualBusy} dualWanted={!!dual} ondual={chooseDual} bind:showStats bind:obsOnly busy={busyRefresh}
+    <HostSettings {feeds} {setup} {cores} {usbPref} {fpsPref} onfps={chooseFps} {decoder} ondecoder={chooseDecoder} {dualBusy} dualWanted={!!dual} ondual={chooseDual} bind:showStats bind:obsOnly busy={busyRefresh}
       onsetup={chooseSetup} onusb={chooseUsb} onreset={resetSettings} onrefresh={() => refreshAdapters(true)} viewers={totalObsViewers}
       onobs={() => { settingsOpen = false; openObs(soloSlot >= 0 ? soloSlot : null); }} onclose={() => (settingsOpen = false)} />
   {/if}

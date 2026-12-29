@@ -427,6 +427,7 @@ public:
 
     g_registry.add(_hub);
     _radio = std::make_unique<kp::Radio>([this](const kp::Frame &f) { on_frame(f); });
+    _radio->set_newer_hdz(true);  // HDZero: fpvDROID's decoder until the page says another ("decoder")
 
     std::thread cmd_th([this] { cmd_loop(); });
     std::thread frame_th([this] { frame_loop(); });
@@ -774,6 +775,11 @@ private:
         if (!args(on)) return;
         _radio->set_hide_blocks(on != 0);
         reply(op, true, on ? "on" : "off");
+      } else if (op == "decoder") {  // HDZero: 0 Open58's decoder, 1 fpvDROID's newer one, at once (Radio::set_newer_hdz)
+        int on = 0;
+        if (!args(on)) return;
+        _radio->set_newer_hdz(on != 0);
+        reply(op, true, on ? "fpvdroid" : "open58");
       } else if (op == "light") {  // HDZero: packed samples 0|1, from the next watch (Radio::set_packed)
         int on = 1;
         if (!args(on)) return;

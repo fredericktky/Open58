@@ -30,6 +30,7 @@ An MT7921AU counts as one adapter here, and as two in dual mode. It receives wit
 | Antennas for one screen only | Tune → Only for this screen | **As Settings**, One, Better one, Both |
 | Packed mode (RTL8812BU, HDZero) | Settings → Adapters | **Automatic**, On, Off |
 | Dual mode (MT7921AU, experimental) | Settings → Adapters | **Off**, On. Never turns on by itself |
+| HDZero decoder (the newer one shows far fewer broken boxes; Side by side gives it to every second screen, to compare) | Settings → Advanced | **fpvDROID (newer)**, Open58, Side by side |
 | HDZero frame rate | Settings → Advanced | **Automatic**, Full, 30 fps |
 | Colour filter (analog NTSC: removes rainbow colours) | Settings → Advanced | **On**, Off |
 | Smooth lines (analog: softens jagged edges) | Settings → Advanced | **On**, Off |

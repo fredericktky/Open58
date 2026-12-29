@@ -158,6 +158,7 @@ void Radio::open(int fd, int bus, std::string port) {
     _dropped_at_watch = 0;
   }
   _repair.set_allowed(rx->filters_dc());
+  _filters_dc = rx->filters_dc();
   _fd = fd;
   _reopens = 0;
   _banks = 0;
