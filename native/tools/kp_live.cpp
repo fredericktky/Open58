@@ -43,6 +43,7 @@
 
 #include "adapters_usb.h"
 #include "cores.h"
+#include "cuda_runtime.h"
 #include "log.h"
 #include "radio.h"
 #include "session.h"
@@ -166,6 +167,7 @@ int main(int argc, char **argv) {
     else if (k == "--no-undc") undc = false;
     else if (k == "--hide") hide = true;
     else if (k == "--no-hide") hide = false;  // (the default)
+    else if (k == "--no-cuda") hdz::cuda::set_enabled(false);
     else if (k == "--strips") {
       strips = true;
       if (i + 1 < argc && std::atoi(argv[i + 1]) > 0) strip_rows = std::atoi(argv[++i]);
@@ -183,7 +185,7 @@ int main(int argc, char **argv) {
                    "               | --watch MHZ [--kind analog|hdz] [--retune SECONDS MHZ]\n"
                    "               | --test RATE_SEL SECONDS]\n"
                    "               [--bus N] [--port P] [--auto-usb3] [--antennas 1|2|best] [--gain DB|auto]\n"
-                   "               [--record SECONDS PREFIX] [--frames] [--strips [ROWS]] [--hide] [-v]\n");
+                   "               [--record SECONDS PREFIX] [--frames] [--strips [ROWS]] [--hide] [--no-cuda] [-v]\n");
       return 2;
     }
   }

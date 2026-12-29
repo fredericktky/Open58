@@ -5,15 +5,21 @@
 // recording's hardware centre; default 5770e6), KP_SIM_JAM_S (seconds after the first
 // start at which the stream jams as the chip's send path does on a Quest 3S: no more banks, restarts that fail,
 // then Error; a new open() streams again), KP_SIM_JAM_OPENS (that many opens after the jam jam at once too).
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <random>
 #include <thread>
 #include <vector>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "receiver.h"
 #include "stream88xx.h"
@@ -36,12 +42,28 @@ namespace {
 struct Sim {
   std::vector<int16_t> rec;  // I,Q (value << 4)
   std::vector<int16_t> rec_b;  // the second antenna's, the same length, or empty
-  size_t pos = 0;
   double rec_centre = 5770e6;
 };
+// (one recording for every receiver of the process, read once: open58-sim has several)
 Sim *g_sim = nullptr;
+int g_open = 0;
+std::mutex g_sim_m;
+std::atomic<unsigned> g_nth{0};
 bool g_jammed = false;  // KP_SIM_JAM_S has happened
 int g_jam_opens = std::getenv("KP_SIM_JAM_OPENS") ? std::atoi(std::getenv("KP_SIM_JAM_OPENS")) : 0;  // still to jam
+void sleep_to(std::chrono::steady_clock::time_point t) {
+#ifdef _WIN32  // (sleep_until wakes on the 15.6 ms tick: 76 banks at once)
+  thread_local HANDLE h = CreateWaitableTimerExW(nullptr, nullptr, 2 /* high resolution */, TIMER_ALL_ACCESS);
+  const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(t - std::chrono::steady_clock::now()).count();
+  if (ns < 700000) return;  // (a few banks at a time, as USB transfers complete)
+  LARGE_INTEGER d;
+  d.QuadPart = -(ns / 100);
+  SetWaitableTimer(h, &d, 0, nullptr, nullptr, FALSE);
+  WaitForSingleObject(h, INFINITE);
+#else
+  std::this_thread::sleep_until(t);
+#endif
+}
 }  // namespace
 
 Receiver::Receiver(Logger_t log) : _log(std::move(log)) {}
@@ -60,8 +82,10 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int, const std::str
     std::lock_guard<std::mutex> l(_m);
     _st = {};
   }
+  std::lock_guard<std::mutex> gl(g_sim_m);
   const char *f = std::getenv("KP_SIM_FILE");
   if (!f) throw std::runtime_error("KP_SIM_FILE not set");
+  if (!g_sim) {
   FILE *fp = std::fopen(f, "rb");
   if (!fp) throw std::runtime_error(std::string("cannot open ") + f);
   g_sim = new Sim;
@@ -79,6 +103,7 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int, const std::str
     std::fclose(fb);
   }
   if (const char *c = std::getenv("KP_SIM_CENTRE")) g_sim->rec_centre = std::atof(c);
+  }
   _set = initial;
   _caps = {};
   _caps.pid = pid;
@@ -87,14 +112,16 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int, const std::str
   _caps.min_rate_sel = _caps.superspeed ? 1 : 4;
   _caps.paths = g_sim->rec_b.empty() ? 1 : 2;
   _open = true;
+  g_open++;
   set_state(RxState::Starting);
 }
 
 void Receiver::close() {
   stop();
+  if (!_open) return;
   _open = false;
-  delete g_sim;
-  g_sim = nullptr;
+  std::lock_guard<std::mutex> gl(g_sim_m);
+  if (--g_open == 0) delete g_sim, g_sim = nullptr;
 }
 
 void Receiver::start(BankSink sink) {
@@ -135,6 +162,7 @@ void Receiver::worker() {
     for (float &v : noise) v = nd(rng);
   }
   uint32_t nz = 0;
+  size_t pos = g_nth++ * 7654321u * 2 % g_sim->rec.size() & ~size_t(1);  // (each receiver starts elsewhere in it)
   const auto la = [](float v) { return static_cast<uint64_t>((static_cast<int>(v + 2048.5f) - 2048) & 0xFFF); };  // rounded
   const size_t N = Stream8822b::kBankSamples;
   std::vector<uint8_t> bank(N * 8);
@@ -191,11 +219,20 @@ void Receiver::worker() {
     const std::complex<float> rot(static_cast<float>(std::cos(2 * M_PI * move / 40e6)),
                                   static_cast<float>(std::sin(2 * M_PI * move / 40e6)));
     std::complex<float> lo(static_cast<float>(std::cos(ph)), static_cast<float>(std::sin(ph)));
-    for (size_t i = 0; i < N; i++) {
+    // the recording as it is (tuned where it was made, one antenna): straight into words, next to no work
+    const bool plain = dec == 1 && move == 0 && g_sim->rec_b.empty();
+    if (plain) {
+      if (pos + 2 * N > g_sim->rec.size()) pos = 0;
+      const int16_t *r = g_sim->rec.data() + pos;
+      uint64_t *w = reinterpret_cast<uint64_t *>(bank.data());
+      for (size_t i = 0; i < N; i++) w[i] = (uint32_t(r[2 * i] >> 4) & 0xFFFu) | (uint32_t(r[2 * i + 1] >> 4) & 0xFFFu) << 12;
+      pos = (pos + 2 * N) % g_sim->rec.size();
+    }
+    for (size_t i = 0; i < (plain ? 0 : N); i++) {
       float re = 0, im = 0, re_b = 0, im_b = 0;
       for (int k = 0; k < dec; k++) {
-        const size_t p = g_sim->pos;
-        g_sim->pos = (g_sim->pos + 2) % g_sim->rec.size();
+        const size_t p = pos;
+        pos = (pos + 2) % g_sim->rec.size();
         if (visible) {
           const std::complex<float> x(g_sim->rec[p] / 16.f, g_sim->rec[p + 1] / 16.f);
           const auto y = x * lo;
@@ -223,7 +260,7 @@ void Receiver::worker() {
       _st.banks++;
     }
     t_next += std::chrono::nanoseconds(static_cast<int64_t>(N / m.fs * 1e9));
-    std::this_thread::sleep_until(t_next);
+    sleep_to(t_next);
   }
 }
 

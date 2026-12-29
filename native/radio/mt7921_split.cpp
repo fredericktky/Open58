@@ -11,6 +11,8 @@
 #include <utility>
 #include <vector>
 
+#include "cuda_runtime.h"
+#include "cuda_split80.h"
 #include "log.h"
 #include "split80.h"
 
@@ -161,6 +163,46 @@ private:
   }
   void split_loop() {
     boost_thread("splitter", -10);
+    std::unique_ptr<hdz::cuda::Split80> gpu;
+    if (hdz::cuda::available(hdz::cuda::kStageSplit80)) {
+      auto g = std::make_unique<hdz::cuda::Split80>();
+      if (g->init()) {
+        gpu = std::move(g);
+        KP_LOGI("split: using NVIDIA CUDA Split80");
+      }
+    }
+    constexpr size_t kGpuBatchBanks = 32;  // 32 x 8192 = 262144 words (3.28 ms @ 80 MS/s = 16 full 40 MS/s banks/half)
+    std::vector<uint64_t> g_in, g_lo, g_hi;
+    std::vector<wsdr::BankMeta> g_meta;
+    if (gpu) {
+      g_in.reserve(kGpuBatchBanks * kBank);
+      g_lo.resize(kGpuBatchBanks * kBank / 2);
+      g_hi.resize(kGpuBatchBanks * kBank / 2);
+      g_meta.reserve(kGpuBatchBanks);
+    }
+
+    const auto flush_gpu = [&] {
+      if (g_meta.empty()) return;
+      const size_t nb = g_meta.size();
+      const size_t total_n = nb * kBank;
+      if (gpu && gpu->run(g_in.data(), total_n, g_lo.data(), g_hi.data())) {
+        std::lock_guard<std::mutex> d(_deliver);
+        for (size_t i = 0; i < nb; i++) {
+          const uint64_t at = _n++;
+          const size_t part = at & 1;
+          if (!part) _first = at;
+          std::memcpy(_out[0].data() + part * kBank / 2, g_lo.data() + i * (kBank / 2), (kBank / 2) * sizeof(uint64_t));
+          std::memcpy(_out[1].data() + part * kBank / 2, g_hi.data() + i * (kBank / 2), (kBank / 2) * sizeof(uint64_t));
+          if (part && _first + 1 == at) deliver_pair(g_meta[i], at);
+        }
+      } else {
+        gpu.reset();
+        for (size_t i = 0; i < nb; i++) on_bank(reinterpret_cast<const uint8_t *>(g_in.data() + i * kBank), g_meta[i]);
+      }
+      g_in.clear();
+      g_meta.clear();
+    };
+
     for (;;) {
       std::pair<std::vector<uint8_t>, wsdr::BankMeta> x;
       {
@@ -170,29 +212,51 @@ private:
         x = std::move(_q.front());
         _q.pop_front();
       }
-      on_bank(x.first.data(), x.second);
+      if (gpu) {
+        const wsdr::BankMeta &m = x.second;
+        bool reset_now = false;
+        double off_lo = 0, off_hi = 0;
+        bool set_lo = false, set_hi = false;
+        if (m.gen != _gen || m.gap != 0) {
+          flush_gpu();
+          reset_now = true;
+        } else if (!g_meta.empty() && g_meta[0].centre_hz != m.centre_hz) {
+          flush_gpu();
+        }
+        if (reset_now) {
+          std::lock_guard<std::mutex> d(_deliver);
+          if (m.gen != _gen) _gen = m.gen, _n = 0, _at[0] = _at[1] = 0, _h[0].last = _h[1].last = -1;
+          if (m.gap) _n += m.gap;
+          _split.reset();
+          gpu->reset();
+        }
+        if (g_meta.empty()) {
+          std::lock_guard<std::mutex> l(_m);
+          for (Half &h : _h) {
+            if (!h.asked) continue;
+            const int side = h.set.freq < m.centre_hz ? 0 : 1;
+            const double off = h.set.freq - (m.centre_hz + (side ? kSide : -kSide));
+            if (std::fabs(off) <= kReach + 1e3) {
+              _at[side] = h.set.freq;
+              if (side == 0) off_lo = off, set_lo = true;
+              else off_hi = off, set_hi = true;
+            }
+          }
+          if (set_lo) gpu->set_offset(0, off_lo), _split.set_offset(0, off_lo);
+          if (set_hi) gpu->set_offset(1, off_hi), _split.set_offset(1, off_hi);
+        }
+        const uint64_t *w = reinterpret_cast<const uint64_t *>(x.first.data());
+        g_in.insert(g_in.end(), w, w + kBank);
+        g_meta.push_back(m);
+        if (g_meta.size() >= kGpuBatchBanks) flush_gpu();
+      } else {
+        on_bank(x.first.data(), x.second);
+      }
       std::lock_guard<std::mutex> l(_qm);
       if (_pool.size() < 400) _pool.push_back(std::move(x.first));
     }
   }
-  void on_bank(const uint8_t *b, const wsdr::BankMeta &m) {
-    std::lock_guard<std::mutex> d(_deliver);
-    if (m.gen != _gen) _gen = m.gen, _n = 0, _at[0] = _at[1] = 0, _split.reset(), _h[0].last = _h[1].last = -1;
-    if (m.gap) _n += m.gap, _split.reset();
-    const uint64_t at = _n++;
-    const size_t part = at & 1;
-    if (!part) _first = at;
-    if (!part) {  // each channel to its stream's centre, where HDZero is empty (the decoder's DC repair is there)
-      std::lock_guard<std::mutex> l(_m);
-      for (Half &h : _h) {
-        if (!h.asked) continue;
-        const int side = h.set.freq < m.centre_hz ? 0 : 1;
-        const double off = h.set.freq - (m.centre_hz + (side ? kSide : -kSide));
-        if (std::fabs(off) <= kReach + 1e3) _split.set_offset(side, off), _at[side] = h.set.freq;
-      }
-    }
-    _split.run(reinterpret_cast<const uint64_t *>(b), kBank, _out[0].data() + part * kBank / 2, _out[1].data() + part * kBank / 2);
-    if (!part || _first + 1 != at) return;
+  void deliver_pair(const wsdr::BankMeta &m, uint64_t at) {
     for (Half &h : _h) {
       if (!h.sink) continue;
       wsdr::BankMeta o = m;
@@ -216,6 +280,26 @@ private:
       o.fs = 40e6;
       h.sink(reinterpret_cast<const uint8_t *>(_out[side].data()), kBank * 8, o);
     }
+  }
+  void on_bank(const uint8_t *b, const wsdr::BankMeta &m) {
+    std::lock_guard<std::mutex> d(_deliver);
+    if (m.gen != _gen) _gen = m.gen, _n = 0, _at[0] = _at[1] = 0, _split.reset(), _h[0].last = _h[1].last = -1;
+    if (m.gap) _n += m.gap, _split.reset();
+    const uint64_t at = _n++;
+    const size_t part = at & 1;
+    if (!part) _first = at;
+    if (!part) {  // each channel to its stream's centre, where HDZero is empty (the decoder's DC repair is there)
+      std::lock_guard<std::mutex> l(_m);
+      for (Half &h : _h) {
+        if (!h.asked) continue;
+        const int side = h.set.freq < m.centre_hz ? 0 : 1;
+        const double off = h.set.freq - (m.centre_hz + (side ? kSide : -kSide));
+        if (std::fabs(off) <= kReach + 1e3) _split.set_offset(side, off), _at[side] = h.set.freq;
+      }
+    }
+    _split.run(reinterpret_cast<const uint64_t *>(b), kBank, _out[0].data() + part * kBank / 2, _out[1].data() + part * kBank / 2);
+    if (!part || _first + 1 != at) return;
+    deliver_pair(m, at);
   }
 
   Mt7921Rx _rx;

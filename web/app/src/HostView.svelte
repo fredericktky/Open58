@@ -30,6 +30,7 @@
   let obsOnly = $state(false);
   let busyRefresh = $state(false);
   let hostArch = $state('');
+  let hostGpu = $state('');
 
   // One choice for all feeds; Automatic follows the number of adapters. A feed's own (Tune) goes before it.
   const cores = navigator.hardwareConcurrency || 8;
@@ -42,7 +43,7 @@
     for (const f of feeds) {
       f.setDiversity(f.ownAntennas || all).catch(() => {});
       f.setLight(usbChoice(usbPref, f, feeds)).catch(() => {});
-      f.setMaxFps(maxFps(fpsPref, feeds.length, soloSlot === f.slot)).catch(() => {});
+      f.setMaxFps(maxFps(fpsPref, feeds.length, soloSlot === f.slot, !!hostGpu)).catch(() => {});
     }
   });
   function chooseSetup(id) {
@@ -235,6 +236,7 @@
       if (r.ok) {
         const info = await r.json();
         if (info?.arch) hostArch = info.arch;
+        if (info?.gpu) hostGpu = info.gpu;
       }
     } catch (e) {
       console.warn('kepyur: /api/info unavailable; the build type is not shown', e);
@@ -259,7 +261,8 @@
     <header class="topbar">
       <div class="brand">
         <span class="logo">Open58</span>
-        <span class="host-pill" title={hostArch ? `Build: ${hostArch}` : ''}>{feeds.length} screen{feeds.length === 1 ? '' : 's'}</span>
+        <span class="host-pill" title={[hostArch ? `Build: ${hostArch}` : '', hostGpu ? `GPU: ${hostGpu}` : ''].filter(Boolean).join(' · ')}>{feeds.length} screen{feeds.length === 1 ? '' : 's'}</span>
+        {#if hostGpu}<span class="host-pill" title={`NVIDIA CUDA: ${hostGpu}`}>CUDA</span>{/if}
       </div>
 
       <div class="controls">
@@ -434,7 +437,7 @@
   {/if}
 
   {#if settingsOpen}
-    <HostSettings {feeds} {setup} {cores} {usbPref} {fpsPref} onfps={chooseFps} {dualBusy} ondual={chooseDual} bind:showStats bind:obsOnly busy={busyRefresh}
+    <HostSettings {feeds} {setup} {cores} {usbPref} {fpsPref} onfps={chooseFps} {dualBusy} dualWanted={!!dual} ondual={chooseDual} bind:showStats bind:obsOnly busy={busyRefresh}
       onsetup={chooseSetup} onusb={chooseUsb} onreset={resetSettings} onrefresh={() => refreshAdapters(true)} viewers={totalObsViewers}
       onobs={() => { settingsOpen = false; openObs(soloSlot >= 0 ? soloSlot : null); }} onclose={() => (settingsOpen = false)} />
   {/if}

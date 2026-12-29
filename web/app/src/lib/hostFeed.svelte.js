@@ -3,6 +3,7 @@ import { parseStatus, pictureAspect } from './status.js';
 import { ANALOG, HDZERO, DIV_ONE, DIV_COMBINE, DIV_BEST } from './kinds.js';
 import { createCanvasRenderer } from './canvasRenderer.js';
 import { parseKpFrame } from './kpFrame.js';
+import { createLatestFrame } from './latestFrame.js';
 import { loadAntennas, saveAntennas } from './antennaPref.js';
 
 function loadLowLatPref() {
@@ -71,6 +72,11 @@ export function createHostFeed(adapter, slotIndex) {
     destroy,
   });
 
+  // HDZero coded where this page's GPU can draw it (hdzBlocks.js), else pixels
+  function tellPixels() {
+    if (renderer && ws && ws.readyState === WebSocket.OPEN) ws.send(`pixels ${renderer.coded ? 0 : 1}`);
+  }
+
   function attachCanvas(c) {
     if (renderer) {
       renderer.destroy();
@@ -78,6 +84,7 @@ export function createHostFeed(adapter, slotIndex) {
     }
     if (c) {
       renderer = createCanvasRenderer(c);
+      tellPixels();
       if (renderer && !feed.previewPaused && pendingAck && ws && ws.readyState === WebSocket.OPEN) {
         pendingAck = false;
         ws.send('ack 0.10');
@@ -124,6 +131,12 @@ export function createHostFeed(adapter, slotIndex) {
     waiting.clear();
   }
 
+  const latest = createLatestFrame((buf, pkt, show) => {
+    if (!renderer) return;
+    const drawn = pkt.kind === 'coded' ? !!renderer.drawCoded?.(buf, pkt, show) : renderer.draw(buf, pkt.w, pkt.h, pkt.y0, pkt.y1, pkt.offset, show);
+    if (drawn && pkt.isFrameEnd) paintedCount++;
+  }, () => renderer?.present());
+
   function paintBinaryFrame(buf) {
     const pkt = parseKpFrame(buf);
     if (!pkt) return;
@@ -135,7 +148,7 @@ export function createHostFeed(adapter, slotIndex) {
     }
 
     const t0 = performance.now();
-    if (renderer.draw(buf, pkt.w, pkt.h, pkt.y0, pkt.y1, pkt.offset) && pkt.isFrameEnd) paintedCount++;
+    latest.put(buf, pkt); // (acknowledged at once: the next is on its way while this one waits for the screen)
     const paintMs = Math.max(0.1, performance.now() - t0);
     const e2eMs = pkt.ts > 0 ? Date.now() - pkt.ts : paintMs;
     const ms = e2eMs >= paintMs && e2eMs < 5000 ? e2eMs : paintMs;
@@ -243,6 +256,7 @@ export function createHostFeed(adapter, slotIndex) {
       await sendCmd(`smooth ${feed.smooth ? 1 : 0}`);
       await sendCmd(`hide ${feed.hide ? 1 : 0}`);
       await sendCmd(`lowlat ${feed.lowLatency ? 1 : 0}`);
+      tellPixels();
       feed.state = 'running';
 
       // Restore last watched channel for this adapter port if saved
@@ -264,6 +278,7 @@ export function createHostFeed(adapter, slotIndex) {
   function disconnect() {
     rejectPending('disconnected');
     pendingAck = false;
+    latest.clear();
     if (ws) {
       ws.onclose = null;
       ws.onmessage = null;

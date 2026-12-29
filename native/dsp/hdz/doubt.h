@@ -42,6 +42,11 @@ class CarrierNoise {
   // symbol's pilot phase (tables.h DATA_CELL); inv_mean: 1 over the symbol's squared error a cell (u = 0.447 of it);
   // c: as add_doubts has it. Every kCarrierEvery-th symbol it measures, the rest only add.
   void add_doubts(const float *z, const float *scale, const uint8_t *cell, float inv_mean, float u, uint8_t *c);
+  // Same as add_doubts, computing equalized points on demand from raw band(s) and gain(s) (only on the 1-in-9
+  // measure symbol and the few worse_ carriers), used with the CUDA equalizer.
+  void add_doubts_from_band(const float *band0, const float *band1, const float *g0r, const float *g0i,
+                            const float *g1r, const float *g1i, const float *agree, const float *scale,
+                            const uint8_t *cell, float inv_mean, float u, uint8_t *c);
 
  private:
   std::vector<float> err_;        // per carrier of the band: its error against its symbols' (none yet: empty)

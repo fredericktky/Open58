@@ -62,14 +62,47 @@ Each RTL8812BU sends **8 bytes per sample** (both antennas' I/Q):
 - **Mixed on one 10 Gbps hub:** `1× HDZero + 2× Analog` (`640 MB/s`) is fine; `2× HDZero + 1× Analog` (`800 MB/s`) is borderline.
 - **4-adapter layout:** Split **2 + 2** across separate USB controllers (`bus 1` and `bus 2` in `kp_live.exe --list`), using powered 10 Gbps hubs where two adapters share a port, with Windows USB power saving disabled ([WINDOWS-USB-POWER.md](WINDOWS-USB-POWER.md)).
 
-## GPU acceleration & optimization options
+## GPU acceleration (NVIDIA CUDA)
 
 - **Hardware video decoders (NVIDIA NVDEC / AMD VCN): Not possible.** HDZero is a proprietary RF OFDM + 16QAM + custom DCT-block format, not H.264/HEVC/AV1.
-- **GPU Compute (CUDA / Vulkan Compute / OpenCL): Partially possible.**
-  - *Good fit (~50–60% of DSP):* Polyphase resampler (40 → 27 MS/s FIR) and 8×8 IDCT + YCbCr→RGB colour conversion.
-  - *Poor fit:* OFDM symbol sync/tracking (tight ~38 µs symbol-by-symbol feedback loop) and serial bitstream/Viterbi parsing.
-  - *Latency/PCIe catch:* Bouncing `0.2 ms` USB banks over PCIe to a discrete GPU adds overhead unless batched (adding a few ms of latency). Unified-memory iGPUs (e.g., the 5800H's AMD Vega iGPU) avoid PCIe copies via Vulkan/OpenCL.
-- **Easier near-term CPU wins (no GPU code):**
-  1. Use **Best** diversity instead of **Combine** (roughly halves DSP load).
-  2. Rebuild Windows binaries with **AVX2 + FMA** (`-mavx2 -mfma`) instead of baseline SSE2.
-  3. Compare a lighter native renderer (e.g., `ffplay` / native window) against Edge's ~1.43-core Web UI overhead.
+- **NVIDIA CUDA (built in, on by itself where there is an NVIDIA card):** the HDZero front end (resampler, sync, FFT, equalizer,
+  demapper, doubts) runs on the card, 24 banks (4.92 ms) of a feed at a time, 8 with low latency, through one scheduler for all
+  feeds. `nvcuda.dll` is loaded at run time and the kernels are in the program (`native/dsp/hdz/cuda_kernels.cu`, compiled to
+  `cuda_kernels_ptx.h` by `scripts/build-cuda-ptx.sh`): nothing to install. A feed the card cannot keep up with goes on on the CPU.
+- **The web page draws HDZero itself.** The host sends the pictures still coded (`KPHZ`, 48 bytes for 16 x 8 pixels, a tenth of
+  their pixels: `hdz::block_rows`), and the page's GPU decodes them (`web/app/src/lib/hdzBlocks.js`, WebGL 2), whatever card it
+  is. Without WebGL 2, or with an OBS viewer that has not said it can, pixels are sent as before.
+- **Switches:** `--no-cuda` or `KEPYUR_NO_CUDA=1`; `KEPYUR_CUDA_STAGES=blocks|resample|equalize|split|full|all`;
+  `KEPYUR_CUDA_DEVICE=N`; `KEPYUR_SCHED_STAT=1` prints the scheduler's batches.
+
+### Six HDZero feeds (Ryzen 7 5800H, RTX 3050 Laptop, 2 x 8 GB DDR4-3200; 2026-12-29)
+
+**Simulated:** `open58-sim`, the real host with made-up adapters that play `rec/vtx-540p90.cs16` (540p90) in real time, AVX2
+build. No USB, so its cost comes on top; no run with six real adapters yet. CPU in cores by cycle counts: Windows' own process
+times are counted in ticks of 15.6 ms and miss most of such short work.
+
+| Six feeds at 540p90 | Pictures a feed | Host | Whole PC |
+|---|---|---|---|
+| CPU decoder, pixels sent, nothing drawn | 15 to 33 | 12.6 | 100 % |
+| CUDA as first built, pixels sent, nothing drawn | 89 | 3.8 | 42 % |
+| CUDA now, coded pictures, nothing drawn | 88 | 0.9 | 15 % |
+| CUDA as first built, **drawn by the page** (Edge) | 20 | 5.1 | 68 to 75 % |
+| CUDA now, **drawn by the page** | 75 to 86 | 2.0 to 2.8 | 33 to 57 % |
+| ... with low latency | screen updated 106 times a second | 2.5 | 44 % |
+| CPU decoder now, drawn by the page | 61 to 64 | 8.7 | 94 % |
+
+Nine feeds: about 50 pictures a second each (78 % of the PC). The page was measured in a headless Edge at 1920 x 1080.
+
+What six feeds ran out of was not computing but **the PC's memory**: 16 GB/s of copying when idle, 3.9 with the page drawing six
+feeds of pixels, and every thread that moves samples then took 3 to 5 times as long. A laptop's built-in GPU draws from the same
+memory. So:
+
+- pictures go to the page coded (835 -> 77 MB/s), and it draws once a screen refresh, not once a picture;
+- with one antenna the stream thread keeps only that antenna's samples, half the size, and they go straight into memory the card
+  reads (two copies fewer);
+- the DSP thread is woken for 8 banks, not for each (29,000 wake-ups a second with six feeds);
+- the MT7921AU's splitter stays on the CPU: on the card three adapters took 1.24 cores for 1.40, but halved the memory speed left
+  to the rest (13.3 -> 6.9 GB/s) and fell behind (94 % of real time).
+
+To measure again: `hdz_feeds REC.cs16 --feeds 6 [--no-cuda] [--free] [--look]` (decoders alone; `--look` counts pictures of
+noise), `open58-sim` with `KP_SIM_FILE`, `KP_SIM_CENTRE`, `KP_SIM_FEEDS`, and `host_bench PORT HZ SECONDS PID --coded`.

@@ -49,6 +49,7 @@
 
 #include "band.h"
 #include "blocks.h"
+#include "cuda_runtime.h"
 #include "hdz.h"
 #include "select.h"
 
@@ -231,6 +232,9 @@ int bench(const Args &a) {
     hdz::AntennaPrep().process(iq_b.data(), iq.size() / 2);
   }
   const size_t pairs = iq.size() / 2;
+  if (const auto ci = hdz::cuda::info(); ci.available) {
+    std::printf("CUDA: %s (sm_%d.%d, %d SMs)\n", ci.device_name.c_str(), ci.sm_major, ci.sm_minor, ci.sms);
+  }
   double best = 1e30;
   hdz::Profile prof;
   hdz::Status st{};
@@ -289,6 +293,7 @@ int main(int argc, char **argv) {
       else if (!std::strcmp(argv[i], "--frames")) a.frames = true;
       else if (!std::strcmp(argv[i], "--bench")) a.bench = true;
       else if (!std::strcmp(argv[i], "--no-hide")) a.hide = 0;  // kepyur: as --hide 0
+      else if (!std::strcmp(argv[i], "--no-cuda")) hdz::cuda::set_enabled(false);
       else if (!std::strcmp(argv[i], "--osd")) a.osd = true;
       else if (!std::strcmp(argv[i], "--select")) a.select = true, a.chunk = 4096;
       else die("unknown argument ", argv[i]);

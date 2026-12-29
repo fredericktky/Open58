@@ -9,6 +9,10 @@
 
 #include "band.h"
 #include "channel.h"
+#include "cuda_equalize.h"
+#include "cuda_frontend.h"
+#include "cuda_resample.h"
+#include "cuda_runtime.h"
 #include "fft.h"
 #include "hdz.h"
 #include "tables.h"
@@ -200,8 +204,38 @@ FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Band band)
       cells_(MAX_STREAM + Layout::PIECE),  // (take_cells writes whole pieces: up to a piece past the stream's end)
       shown_mode_(&vtx_mode_.mode()) {}
 
+FrontEnd::~FrontEnd() = default;
+
 void FrontEnd::push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b) {
   assert((iq_b != nullptr) == (ants_ == 2));
+  if (push_gpu_iq(iq, pairs, on_frame, iq_b, /*timed=*/true)) return;
+  if (!cuda_rs_decided_) {
+    cuda_rs_decided_ = true;
+    if (cuda::available(cuda::kStageResample) && rs_.arithmetic() == Resampler::Arithmetic::Float && pairs >= 16384) {
+      auto cr = std::make_unique<cuda::Resampler>(offset_hz_, band_, ants_);
+      if (cr->init()) cuda_rs_ = std::move(cr);
+    }
+  }
+  if (cuda_rs_) {
+    while (pairs) {
+      // Up to 131072 pairs (~88k resampled samples, < RING / 5) per GPU submission for low WDDM overhead.
+      const size_t n = std::min<size_t>(pairs, 131072);
+      const size_t cap = cuda_rs_->capacity(n);
+      if (rs_out_.size() < cap) rs_out_.resize(cap);
+      if (iq_b && rs_out_b_.size() < cap) rs_out_b_.resize(cap);
+      const double t0 = now();
+      const size_t got = cuda_rs_->process(iq, n, rs_out_.data(), iq_b, iq_b ? rs_out_b_.data() : nullptr);
+      prof_.resample += now() - t0;
+      if (got == SIZE_MAX) {
+        cuda_rs_.reset();
+        break;
+      }
+      iq += 2 * n, pairs -= n;
+      if (iq_b) iq_b += 2 * n;
+      push_resampled(rs_out_.data(), got, on_frame, iq_b ? rs_out_b_.data() : nullptr);
+    }
+    if (!pairs) return;
+  }
   while (pairs) {
     const size_t n = std::min<size_t>(pairs, 4096);
     const double t0 = now();
@@ -213,10 +247,141 @@ void FrontEnd::push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, co
   }
 }
 
+bool FrontEnd::push_gpu_iq(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b, bool timed) {
+  assert((iq_b != nullptr) == (ants_ == 2));
+  const IqPart all{iq, iq_b, pairs};
+  return push_gpu(&all, 1, on_frame, timed, false);
+}
+
+bool FrontEnd::push_gpu(const IqPart *parts, size_t n, const FrameFn &on_frame, bool timed, bool pinned) {
+  if (!gpu_fe_decided_) {
+    gpu_fe_decided_ = true;
+    if (cuda::available(cuda::kStageFullGpu) && rs_.arithmetic() == Resampler::Arithmetic::Float && avg_ <= 64) {
+      auto gf = std::make_unique<cuda::GpuFrontEnd>(offset_hz_, avg_ / 4, ants_, band_);
+      if (gf->init()) {
+        gpu_fe_ = std::move(gf);
+        gpu_fe_res_ = std::make_unique<cuda::FeBatchResult>();
+      }
+    }
+  }
+  if (!gpu_fe_) return false;
+
+  cuda::FeFeedback fb{};
+  fb.frames = frames_.load(std::memory_order_relaxed);
+  fb.prefix_asks = prefix_asks_.load(std::memory_order_relaxed);
+  fb.moves_read = moves_read_.load(std::memory_order_relaxed);
+
+  const double t0 = timed ? now() : 0.0;
+  if (!(pinned ? gpu_fe_->process(parts, n, fb, doubt_, *gpu_fe_res_)
+               : gpu_fe_->process(parts->a, parts->pairs, parts->b, fb, doubt_, *gpu_fe_res_))) {
+    gpu_fe_.reset();
+    gpu_fe_res_.reset();
+    return false;
+  }
+  const double t1 = timed ? now() : 0.0;
+  if (timed) prof_.sync_fft += t1 - t0;
+
+  auto &res = *gpu_fe_res_;
+  locked_ = res.locked;
+  cfo_ = res.cfo;
+  drift_ = res.drift;
+  noise_[0] = res.noise[0];
+  noise_[1] = res.noise[1];
+  signal_[0].store(res.signal[0], std::memory_order_relaxed);
+  if (ants_ == 2) signal_[1].store(res.signal[1], std::memory_order_relaxed);
+  pow_avg_ = res.pow_avg;
+
+  double t_acc = t1;
+  for (const cuda::FeEvent &ev : res.events) {
+    if (ev.kind != 0) {
+      gpu_unread_ = false, gpu_length_ = 0;
+      eq_apply(static_cast<EqIn::Kind>(ev.kind), uint32_t(ev.sym));
+      continue;
+    }
+    kinds_.came(ev.sym, ev.band_power);
+    if (!ev.is_eq || ev.eq_idx < 0) continue;
+    const uint64_t s = ev.sym - uint64_t(look_);
+    const cuda::EqSymbolOut &go = res.eq_outs[size_t(ev.eq_idx)];
+    const cf dl[3] = {cf(go.dl[0], go.dl[1]), cf(go.dl[2], go.dl[3]), cf(go.dl[4], go.dl[5])};
+    dl_.push(dl);
+    const Equalized e{{go.scale[0], go.scale[1]}, go.err, {go.inner_share, go.axes_share}, go.t_own};
+    count_unread(s, e.shares);
+    gpu_unread_ |= unread_ == UNREAD;
+
+    GpuCellsIn gi{};
+    gi.cells = res.cells.data() + size_t(ev.eq_idx) * cuda::Equalizer::kGainStride;
+    gi.own_share = go.own_share;
+    // CarrierNoise already ran on GPU inside hdz_eq_carrier_doubt_fe (g0r == nullptr skips CPU CarrierNoise).
+    const Rows rows = frame_symbol(s, ev.ph, e, &gi);
+    if (told_by_status() || rows.from == rows.to) continue;
+    const Mode &m = vtx_mode_.mode();
+    // Samples that went missing in the picture shift the rest of its cells: noise to its end. The CPU's front end asks
+    // where the symbols are now as soon as it cannot read them (count_unread) and drops the frame there (eq_apply); the
+    // GPU answers with the next batch alone, and never where a second gap has put the symbols back in step by then
+    // (MEASURED on rec/vtx-540p90: 3 symbols lost in two gaps, 2 to 4 pictures of noise in 3 s that the CPU dropped).
+    // So such a frame is dropped here: unreadable still, the answer not in; or unreadable for a while and then short.
+    const bool waiting = unread_ >= UNREAD && prefix_asks_.load(std::memory_order_relaxed) != fb.prefix_asks;
+    if (rows.to == m.rows) {
+      const uint64_t length = s - frame_start_;
+      const bool cut = gpu_unread_ && gpu_length_ && length + 1 < gpu_length_;
+      if (!gpu_unread_) gpu_length_ = length;
+      gpu_unread_ = unread_ >= UNREAD;
+      if (cut || waiting) {
+        dropped_++;
+        continue;
+      }
+    } else if (waiting) {
+      continue;
+    }
+    const size_t from = rows.from * m.row_cells(), to = std::min(n_cells_, rows.to * m.row_cells());
+    if (timed) prof_.equalize += now() - t_acc;
+    if (!undecoded_mode(dl_.osd())) on_frame(cells_.data() + from, to - from, m, rows.from, rows.to);
+    else if (rows.to == m.rows) frames_held_++;
+    if (timed) t_acc = now();
+  }
+  if (timed) prof_.equalize += now() - t_acc;
+  return true;
+}
+
 void FrontEnd::push_resampled(const cf *y, size_t n, const FrameFn &on_frame, const cf *y_b) {
   assert((y_b != nullptr) == (ants_ == 2));
+  const bool batch_gpu = !eq_out_ && (cuda_eq_ != nullptr || (cuda::available(cuda::kStageEqualize) && n >= 8192));
+  if (batch_gpu) {
+    if (!sync_spare_.empty()) {
+      sync_batch_ = std::move(sync_spare_.back());
+      sync_spare_.pop_back();
+    }
+    sync_batch_.clear();
+    eq_out_ = &sync_batch_;
+    const double t0 = now();
+    while (n) {
+      const size_t m = std::min<size_t>(n, 65536);
+      const size_t at = ny_ & (RING - 1), first = std::min<size_t>(m, RING - at);
+      std::memcpy(static_cast<void *>(&ring_[0][at]), y, first * sizeof(cf));
+      std::memcpy(static_cast<void *>(ring_[0].data()), y + first, (m - first) * sizeof(cf));
+      if (y_b) {
+        std::memcpy(static_cast<void *>(&ring_[1][at]), y_b, first * sizeof(cf));
+        std::memcpy(static_cast<void *>(ring_[1].data()), y_b + first, (m - first) * sizeof(cf));
+        y_b += m;
+      }
+      ny_ += m, y += m, n -= m;
+      run(on_frame);
+    }
+    prof_.sync_fft += now() - t0;
+    eq_out_ = nullptr;
+    if (!sync_batch_.empty()) {
+      held_.push_back(std::move(sync_batch_));
+      if (!equalize_batch_gpu(held_.back(), on_frame, true)) {
+        for (const EqIn &in : held_.back()) equalize_in(in, on_frame, true);
+      }
+      size_t cnt = 0, keep = held_.size();
+      while (keep > 0 && cnt < size_t(look_)) cnt += held_[--keep].size();
+      for (; keep > 0; keep--) sync_spare_.push_back(std::move(held_.front())), held_.pop_front();
+    }
+    return;
+  }
   while (n) {  // in pieces push's size, so the ring never laps what run() still needs
-    const size_t m = std::min<size_t>(n, rs_out_.size());
+    const size_t m = std::min<size_t>(n, std::min<size_t>(rs_out_.size(), 4096));
     // (two straight copies: sample by sample with the index masked this was a fifth of the two-antenna front end)
     const size_t at = ny_ & (RING - 1), first = std::min<size_t>(m, RING - at);
     std::memcpy(static_cast<void *>(&ring_[0][at]), y, first * sizeof(cf));
@@ -345,6 +510,7 @@ void FrontEnd::eq_apply(EqIn::Kind k, uint32_t n) {
                               // frame comes, so the sync side unlocks every NO_FRAME symbols)
   for (Seen &s : seen_) s.in = nullptr;
   gain_ok_ = false;
+  if (cuda_eq_) cuda_eq_->reset(k == EqIn::Lock);
   dl_.reset();
   if (k == EqIn::Lock) signal_[0] = signal_[1] = 0;
   // the equalizer's word that it cannot read the symbols: from a lock's 100th symbol on, from a move's first; and
@@ -586,11 +752,151 @@ void FrontEnd::track(const FrameFn &on_frame) {
 
 void FrontEnd::equalize(std::vector<EqIn> &&batch, const FrameFn &on_frame, std::vector<std::vector<EqIn>> &done) {
   held_.push_back(std::move(batch));
-  for (const EqIn &in : held_.back()) equalize_in(in, on_frame, false);
+  const std::vector<EqIn> &cur = held_.back();
+  const bool try_gpu = cuda_eq_ != nullptr || (cuda::available(cuda::kStageEqualize) && cur.size() >= 8);
+  if (!try_gpu || !equalize_batch_gpu(cur, on_frame, false)) {
+    for (const EqIn &in : cur) equalize_in(in, on_frame, false);
+  }
   // the next symbol's partner is among the last look_ entries: the batches before those are done with
   size_t n = 0, keep = held_.size();
   while (keep > 0 && n < size_t(look_)) n += held_[--keep].size();
   for (; keep > 0; keep--) done.push_back(std::move(held_.front())), held_.pop_front();
+}
+
+struct FrontEnd::EqBatchScratch {
+  std::vector<cuda::EqSymbolIn> gpu_syms;
+  std::vector<cuda::EqSymbolOut> gpu_outs;
+  std::vector<uint8_t> gpu_cells;
+  std::vector<int> gain_slots;
+  std::vector<float> run_power;
+  std::vector<int> run_eq_idx;
+  std::vector<const EqIn *> run_then;
+};
+
+bool FrontEnd::equalize_batch_gpu(const std::vector<EqIn> &batch, const FrameFn &on_frame, bool timed) {
+  if (!cuda_eq_) {
+    if (!cuda::available(cuda::kStageEqualize)) return false;
+    auto eq = std::make_unique<cuda::Equalizer>(ants_, band_);
+    if (!eq->init()) return false;
+    cuda_eq_ = std::move(eq);
+  }
+  if (!eq_scratch_) eq_scratch_ = std::make_unique<EqBatchScratch>();
+  auto &gpu_syms = eq_scratch_->gpu_syms;
+  auto &gpu_outs = eq_scratch_->gpu_outs;
+  auto &gpu_cells = eq_scratch_->gpu_cells;
+  auto &gain_slots = eq_scratch_->gain_slots;
+  auto &run_power = eq_scratch_->run_power;
+  auto &run_eq_idx = eq_scratch_->run_eq_idx;
+  auto &run_then = eq_scratch_->run_then;
+
+  size_t i = 0;
+  while (i < batch.size()) {
+    if (batch[i].kind != EqIn::Symbol) {
+      eq_apply(batch[i].kind, uint32_t(batch[i].sym));
+      i++;
+      continue;
+    }
+    size_t run_end = i;
+    while (run_end < batch.size() && batch[run_end].kind == EqIn::Symbol) run_end++;
+    const size_t run_len = run_end - i;
+
+    const double t0 = timed ? now() : 0;
+    gpu_syms.clear();
+    run_power.resize(run_len);
+    run_eq_idx.assign(run_len, -1);
+    run_then.assign(run_len, nullptr);
+
+    // Pre-pass: update seen_ ring in exact symbol order, capturing stable band pointers before seen_ wraps.
+    for (size_t r = 0; r < run_len; r++) {
+      const EqIn &in = batch[i + r];
+      seen_[in.sym % seen_.size()] = {&in, in.sym};
+      run_power[r] = band_power(in);
+      if (in.sym < uint64_t(look_)) continue;
+      const uint64_t s = in.sym - look_;
+      const Seen &then = seen_[s % seen_.size()];
+      if (!then.in || then.sym != s) continue;
+      run_eq_idx[r] = int(gpu_syms.size());
+      run_then[r] = then.in;
+      cuda::EqSymbolIn si{};
+      si.sym = s;
+      si.ph = in.ph;
+      si.dc = in.dc;
+      si.band = then.in->band;
+      si.band_b = in.ants == 2 ? then.in->band_b : nullptr;
+      si.h2r = in.h2r;
+      si.h2i = in.h2i;
+      si.cnt = in.cnt;
+      si.h2r_b = in.ants == 2 ? in.h2r_b : nullptr;
+      si.h2i_b = in.ants == 2 ? in.h2i_b : nullptr;
+      si.noise[0] = in.noise[0];
+      si.noise[1] = in.noise[1];
+      gpu_syms.push_back(si);
+    }
+
+    const int M = int(gpu_syms.size());
+    const float *g_re_slots = nullptr;
+    const float *g_im_slots = nullptr;
+    if (M > 0) {
+      gpu_outs.resize(size_t(M));
+      gpu_cells.resize(size_t(M) * cuda::Equalizer::kGainStride);
+      gain_slots.resize(size_t(M));
+      float sig[2] = {0.f, 0.f};
+      double pavg = pow_avg_;
+      if (!cuda_eq_->run_batch(gpu_syms.data(), M, doubt_, gpu_outs.data(), gpu_cells.data(), gain_slots.data(),
+                               doubt_ ? &g_re_slots : nullptr, doubt_ ? &g_im_slots : nullptr, sig, &pavg)) {
+        cuda_eq_.reset();
+        return false;
+      }
+      pow_avg_ = pavg;
+      signal_[0] = sig[0];
+      if (ants_ == 2) signal_[1] = sig[1];
+      gain_ok_ = true;
+    }
+
+    // Post-pass: run stateful symbol/frame logic in exact symbol order.
+    double t_acc = t0;
+    for (size_t r = 0; r < run_len; r++) {
+      const EqIn &in = batch[i + r];
+      kinds_.came(in.sym, run_power[r]);
+      const int k = run_eq_idx[r];
+      if (k < 0) continue;
+      const uint64_t s = in.sym - look_;
+      const cuda::EqSymbolOut &go = gpu_outs[size_t(k)];
+      const cf dl[3] = {cf(go.dl[0], go.dl[1]), cf(go.dl[2], go.dl[3]), cf(go.dl[4], go.dl[5])};
+      dl_.push(dl);
+      const Equalized e{{go.scale[0], go.scale[1]}, go.err, {go.inner_share, go.axes_share}, go.t_own};
+      count_unread(s, e.shares);
+
+      GpuCellsIn gi{};
+      gi.cells = gpu_cells.data() + size_t(k) * cuda::Equalizer::kGainStride;
+      gi.own_share = go.own_share;
+      gi.band0 = run_then[r]->band;
+      gi.band1 = in.ants == 2 ? run_then[r]->band_b : nullptr;
+      if (doubt_ && g_re_slots && g_im_slots) {
+        const int slot = gain_slots[size_t(k)];
+        const size_t off0 = size_t(slot * ants_) * cuda::Equalizer::kGainStride;
+        gi.g0r = g_re_slots + off0;
+        gi.g0i = g_im_slots + off0;
+        if (ants_ == 2) {
+          gi.g1r = gi.g0r + cuda::Equalizer::kGainStride;
+          gi.g1i = gi.g0i + cuda::Equalizer::kGainStride;
+        }
+      }
+      gi.agree = go.agree;
+
+      const Rows rows = frame_symbol(s, in.ph, e, &gi);
+      if (told_by_status() || rows.from == rows.to) continue;
+      const Mode &m = vtx_mode_.mode();
+      const size_t from = rows.from * m.row_cells(), to = std::min(n_cells_, rows.to * m.row_cells());
+      if (timed) prof_.equalize += now() - t_acc;
+      if (!undecoded_mode(dl_.osd())) on_frame(cells_.data() + from, to - from, m, rows.from, rows.to);
+      else if (rows.to == m.rows) frames_held_++;
+      if (timed) t_acc = now();
+    }
+    if (timed) prof_.equalize += now() - t_acc;
+    i = run_end;
+  }
+  return true;
 }
 
 // One EqIn: its band is noted for later, and the symbol look_ before it equalized with the sums it brings, counted
@@ -866,7 +1172,7 @@ void FrontEnd::count_unread(uint64_t s, const SymbolKinds::Shares &c) {
   if (eq_move_ && (read_run_ = unread ? 0 : read_run_ + 1) == UNREAD) moves_read_ = eq_move_, eq_move_ = 0;
 }
 
-FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
+FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e, const GpuCellsIn *gpu) {
   const int na = LAY.n_all_data;
   const bool picture = kinds_.picture(s, e.shares);
   if (picture) {  // the picture symbols' constellation error (ofdm.py's, of the symbols with inner-ring points)
@@ -895,8 +1201,11 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   // whose points lie on the axes is the header's until the picture has begun: Place::Before).
   using Place = SymbolKinds::Place;
   const Place at = !picture_.begun() ? Place::Before : s + 2 < frame_start_ + m.frame ? Place::Inside : Place::End;
-  if (s >= frame_start_ + picture_.from() && kinds_.picture_cells(s, e.shares, at, [&] { return own_share(e); }))
-    doubt_ ? take_cells<true>(ph, e.scale, e.err) : take_cells<false>(ph, e.scale, e.err);
+  if (s >= frame_start_ + picture_.from() &&
+      kinds_.picture_cells(s, e.shares, at, [&] { return gpu ? gpu->own_share : own_share(e); })) {
+    if (gpu) take_cells_gpu(ph, e.scale, e.err, *gpu);
+    else doubt_ ? take_cells<true>(ph, e.scale, e.err) : take_cells<false>(ph, e.scale, e.err);
+  }
   // The frame is whole when its stream is, normally in the next frame's symbol TAIL_END (in a long frame's next
   // frame one later). One whose cells a fade cut short goes when that later one is past (after a frame that is not
   // long it is the next header's, which carries no cells), the rest of its stream zero.
@@ -957,6 +1266,22 @@ void FrontEnd::take_cells(int ph, const float *scale, float err) {
   uint8_t *const out = cells_.data() + n_cells_;
   const Layout::Piece *p = LAY.piece[ph];
   for (size_t done = 0; done < n; done += p++->len) std::memcpy(out + done, c + p->from, Layout::PIECE);
+  n_cells_ += n;
+}
+
+void FrontEnd::take_cells_gpu(int ph, const float *scale, float err, const GpuCellsIn &gpu) {
+  uint8_t *const c = gpu.cells;
+  if (doubt_ && gpu.g0r && gpu.g0i) {
+    const float inv_mean = float(LAY.n_all_data) / std::max(err, 1e-9f), u = 0.447f * inv_mean;
+    carriers_.add_doubts_from_band(reinterpret_cast<const float *>(gpu.band0),
+                                   gpu.band1 ? reinterpret_cast<const float *>(gpu.band1) : nullptr,
+                                   gpu.g0r, gpu.g0i, gpu.g1r, gpu.g1i, gpu.agree, scale, DATA_CELL[ph] + B0, inv_mean,
+                                   u, c);
+  }
+  const size_t n = std::min<size_t>(LAY.n_cell[ph], vtx_mode_.mode().stream() - n_cells_);
+  uint8_t *const out = cells_.data() + n_cells_;
+  const Layout::Piece *p = LAY.piece[ph];
+  for (size_t done = 0; done < n; done += p++->len) std::memcpy(out + done, c + p->from, p->len);
   n_cells_ += n;
 }
 

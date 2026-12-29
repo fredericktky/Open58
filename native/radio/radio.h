@@ -35,6 +35,7 @@
 #if KP_HDZ
 #include "hdz.h"
 #include "band.h"
+#include "cuda_resample.h"
 #include "frontend.h"
 #include "mode.h"
 #include "resample.h"
@@ -115,6 +116,8 @@ public:
   // HDZero: about this many pictures a second at the most, the rest thrown away before they are decoded (0: all). Every
   // picture stands on its own, so any may be left out.
   void set_max_fps(int fps) { _max_fps = fps; }
+  // HDZero: pictures go to the FrameSink still coded (Frame::blocks), for a sink that draws them itself. At once.
+  void set_coded(bool on) { _coded = on; }
   // Low latency: the picture goes to the FrameSink in strips as it is decoded (Frame::y0, y1: analog 32 field
   // lines at a time, PictureOpts::strips; HDZero kHdzStripRows picture rows), from the next field or frame on.
   // For a sink that puts a strip on the screen at once: through a queue that shows every picture in turn it only costs.
@@ -202,6 +205,7 @@ private:
     double gain_db;       // the gain the chip took it at (wifi-sdr's stamp, BankMeta::gain_db; < 0: not known)
     Clock::time_point t;  // when it arrived
     bool hole = false;    // zeros in place of a bank the stream lost (or a stale one): no signal in it
+    bool a_only = false;  // data is antenna A alone, as int16 I, Q (_hiq's form), half the size (_a_only)
   };
   struct ScanStep {
     Kind kind;
@@ -285,6 +289,12 @@ private:
   std::mutex _qm;
   std::condition_variable _qcv;
   std::deque<Bank> _q;
+  // How many banks the DSP thread is woken for. 1; more while it only gathers them for the GPU, which takes 24 at once:
+  // a wake-up each 0.2 ms, a feed, cost more than the work it woke for.
+  std::atomic<int> _wake_banks{1};
+  // An HDZero watch of one antenna: the stream thread keeps only that antenna's samples. The whole words of six feeds are
+  // 2 GB/s, more than the CPU's cache holds until they are used, and a laptop's memory is what six feeds run out of.
+  std::atomic<bool> _a_only{false};
   std::vector<std::vector<uint8_t>> _pool;
   size_t _qcap = 512;  // 100 ms at 40 MS/s
   std::atomic<uint64_t> _banks{0}, _dropped{0};
@@ -296,6 +306,7 @@ private:
   std::atomic<bool> _hide_blocks{false};  // set_hide_blocks
   std::atomic<bool> _packed{true};       // set_packed
   std::atomic<int> _max_fps{0};          // set_max_fps
+  std::atomic<bool> _coded{false};       // set_coded
   uint32_t _fps_n = 0;                   // on_cells: pictures since the last one kept
   bool _fps_keep = true;                 // on_cells: the picture in hand is
   std::atomic<bool> _smooth{true};    // set_smooth_lines
@@ -455,7 +466,7 @@ private:
   using Stamps = std::array<Clock::time_point, 5>;
   double _level_rms = 0;              // status: the level of the last stretch
   double _level_a = 0, _level_b = 0;  // each antenna's (two antennas; _level_rms is the larger)
-  // front-end thread: 27 or 17 MS/s blocks from the DSP thread's resampler, one per bank
+  // front-end thread: 27 or 17 MS/s blocks from the DSP thread's resampler, or batched raw 40 MS/s IQ for full-GPU FrontEnd
   struct FBlock {
     std::vector<std::complex<float>> y, y_b;  // y_b: antenna B, the same length (empty with one antenna)
     std::vector<int16_t> iq_b;                // antenna B's bank, on its way to its resampler (_bq only)
@@ -465,13 +476,21 @@ private:
     Stamps ts;
     bool hole = false;  // made from zeros in place of lost banks, or blocks before it were dropped: the frame in
                         // progress is lost (frontend_loop -> EBatch::hole)
+    // the whole front end on the GPU: many banks' samples, each antenna's (raw_b: null with one), no y
+    std::unique_ptr<hdz::cuda::IqBatch> raw, raw_b;
   };
-  static constexpr size_t kFrontEndQueue = 256;  // ~50 ms
+  static constexpr size_t kFrontEndQueue = 256;  // ~50 ms, a bank a block
+  // ... in blocks like this one: a raw block holds many banks, and so many fewer make the 50 ms
+  static size_t most_queued(const FBlock &b) {
+    const size_t banks = b.raw ? b.raw->size() / (2 * 8192) : 1;
+    return std::max<size_t>(3, kFrontEndQueue / std::max<size_t>(1, banks));
+  }
   std::thread _frontend;
   std::mutex _fqm;
   std::condition_variable _fqcv;
   std::deque<FBlock> _fq;
   std::vector<std::vector<std::complex<float>>> _fpool;
+  std::vector<std::unique_ptr<hdz::cuda::IqBatch>> _rawpool;
   void recycle(FBlock &f);  // its buffers back to _fpool (under _fqm)
   void queue_block(FBlock &blk);  // to the front end (drops the oldest when its queue is full)
   std::atomic<int> _pin{-1};  // set_pin
@@ -519,7 +538,27 @@ private:
   float _hlat[7] = {};
 
   // DSP-thread state
+  void collect_gpu_resample();
+  void flush_gpu_resample(bool sync_now = false);
+  void flush_gpu_full();
   std::unique_ptr<hdz::Resampler> _rs;
+  std::unique_ptr<hdz::cuda::Resampler> _cuda_rs;
+  bool _gpu_full = false;
+  hdz::AntennaPrep _gpu_prep;
+  std::vector<int16_t> _gpu_iq, _gpu_iq_b;           // _cuda_rs's
+  std::unique_ptr<hdz::cuda::IqBatch> _raw, _raw_b;  // _gpu_full's
+  std::atomic<int> _gpu_behind{0};  // times this watch's raw blocks were thrown away: the GPU does not keep up
+  static constexpr int kGpuBehind = 20;  // ... and so many of them (a second or more of blocks): the CPU takes the watch over
+  int _gpu_banks = 0;
+  Clock::time_point _gpu_t0{}, _gpu_t1{};
+  bool _gpu_hole = false;
+  // Metadata of the in-flight async GPU resample batch (double-buffered across bank arrivals).
+  uint64_t _gpu_pend_watch = 0;
+  hdz::Band _gpu_pend_band = hdz::Band::Wide;
+  double _gpu_pend_shift = 0;
+  Clock::time_point _gpu_pend_t0{}, _gpu_pend_t1{};
+  bool _gpu_pend_hole = false;
+  bool _gpu_pend_two = false;
   bool _two = false;   // this watch runs both antennas through the decoder (Combine)
   bool _best = false;  // this watch runs one at a time (Best): _sel picks, from what the front end reads
   hdz::AntennaSelect _sel;

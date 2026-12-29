@@ -99,5 +99,12 @@ void decode_frame(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_
 // other: threads may decode different rows of one frame at the same time.
 void decode_rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1,
                  Profile *prof = nullptr, const Hide *hide = nullptr);
+// The same picture still coded, for something else to draw it (the web page's GPU: web/app/src/lib/hdzBlocks.js), a
+// tenth of its pixels' size: kBlockWords words a unit, row0's first unit at `out`. Each block's stream bits from the top
+// of its first word on, 0 past its end: the two luma blocks' 128 bits each, then Cb's and Cr's 64. With a Hide every
+// block is the one decode_rows would show, and the Hide is left as decode_rows leaves it.
+constexpr int kBlockWords = 12;
+void block_rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint32_t *out, int row0, int row1,
+                const Hide *hide = nullptr);
 
 }  // namespace hdz

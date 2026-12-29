@@ -4,7 +4,7 @@
   import { SETUPS, describe, hasMt, hasRtl, isDual } from './lib/setup.js';
 
   let {
-    feeds, setup, cores, usbPref, fpsPref, onfps, dualBusy = false, ondual, showStats = $bindable(false), obsOnly = $bindable(false), busy = false,
+    feeds, setup, cores, usbPref, fpsPref, onfps, dualBusy = false, dualWanted = false, ondual, showStats = $bindable(false), obsOnly = $bindable(false), busy = false,
     viewers = 0, onsetup, onusb, onreset, onrefresh, onobs, onclose,
   } = $props();
 
@@ -67,7 +67,7 @@
       {#if hasMt(feeds) || dualBusy}
         <div class="row opt">
           <span class="txt"><b>Dual mode</b><small>{dualBusy ? 'Switching, a few seconds…' : 'MT7921AU: one adapter shows two pilots on neighbouring channels, such as R1 and R2. While one of them scans, the other pauses. Experimental.'}</small></span>
-          <Toggle label="Dual mode" checked={feeds.some(isDual)} disabled={dualBusy} onchange={ondual} />
+          <Toggle label="Dual mode" checked={dualBusy ? dualWanted : feeds.some(isDual)} disabled={dualBusy} onchange={ondual} />
         </div>
       {/if}
     </section>
@@ -103,7 +103,7 @@
         </div>
       {/each}
       <div class="row">
-        <span class="txt"><b>HDZero frame rate</b><small>30 fps takes much less from the PC. Automatic uses it from three screens on, and full speed for a screen shown alone.</small></span>
+        <span class="txt"><b>HDZero frame rate</b><small>30 fps takes much less from the PC. Automatic uses it from three screens on, except with an NVIDIA graphics card or for a screen shown alone.</small></span>
         <select aria-label="HDZero frame rate" value={fpsPref} onchange={(e) => onfps(e.currentTarget.value)}>
           <option value="auto">Automatic</option>
           <option value="full">Full (60 or 90)</option>

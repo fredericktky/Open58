@@ -18,6 +18,8 @@ const FRAGMENT_SRC = `
   }
 `;
 
+import { createHdzBlocks } from './hdzBlocks.js';
+
 export function createWebGLRenderer(c) {
   const opts = { alpha: false, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false,
     powerPreference: 'high-performance' };
@@ -25,6 +27,8 @@ export function createWebGLRenderer(c) {
   if (!gl) return null;
 
   let prog = null, vbo = null, tex = null;
+  let strips = null; // what draw() or drawCoded() left for present(): 'pixels' (tex) or 'coded' (hdz.picture)
+  let hdz = null; // draws coded HDZero pictures (null: this context cannot)
   let texW = 0, texH = 0;
   let ready = false;
 
@@ -53,6 +57,7 @@ export function createWebGLRenderer(c) {
     prog = gl.createProgram();
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
+    gl.bindAttribLocation(prog, 0, 'a_pos'); // (hdzBlocks.js draws with the same triangle)
     gl.linkProgram(prog);
     gl.deleteShader(vs);
     gl.deleteShader(fs);
@@ -67,9 +72,8 @@ export function createWebGLRenderer(c) {
     vbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    const loc = gl.getAttribLocation(prog, 'a_pos');
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
     tex = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0);
@@ -79,6 +83,10 @@ export function createWebGLRenderer(c) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    hdz = createHdzBlocks(gl);
+    gl.useProgram(prog);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
     ready = true;
     return true;
   }
@@ -102,7 +110,34 @@ export function createWebGLRenderer(c) {
   }
 
   return {
-    draw(buf, w, h, y0 = 0, y1 = h, offset = 16) {
+    /** Whether drawCoded works here: then the host may send HDZero coded ("pixels 0"). */
+    get coded() { return hdz !== null; },
+    // show = false: a strip goes into its picture and present() puts that on the canvas, once a refresh for all that came
+    drawCoded(buf, pkt, show = true) {
+      if (!ready || !hdz || gl.isContextLost()) return false;
+      const { w, h } = pkt;
+      if (c.width !== w || c.height !== h) {
+        c.width = w;
+        c.height = h;
+      }
+      if (!hdz.draw(buf, w, h, pkt.y0, pkt.y1, pkt.offset, pkt.units)) return false;
+      texW = 0; // (the pixel path sets its own size up again)
+      const whole = pkt.y0 === 0 && pkt.y1 === h; // (on the canvas already)
+      gl.viewport(0, 0, w, h);
+      gl.useProgram(prog);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      strips = whole ? null : 'coded';
+      if (show) this.present();
+      return true;
+    },
+    present() {
+      if (!strips || !ready || gl.isContextLost()) return;
+      if (strips === 'coded') gl.bindTexture(gl.TEXTURE_2D, hdz.picture);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      strips = null;
+    },
+    draw(buf, w, h, y0 = 0, y1 = h, offset = 16, show = true) {
       if (!ready || gl.isContextLost()) return false;
       const stripH = y1 - y0;
       if (stripH <= 0) return false;
@@ -125,7 +160,8 @@ export function createWebGLRenderer(c) {
       } else {
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y0, w, stripH, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
       }
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      strips = 'pixels';
+      if (show) this.present();
       return true;
     },
     destroy() {
@@ -133,6 +169,7 @@ export function createWebGLRenderer(c) {
       c.removeEventListener('webglcontextrestored', onRestored);
       ready = false;
       if (gl.isContextLost()) return;
+      hdz?.destroy();
       gl.deleteTexture(tex);
       gl.deleteBuffer(vbo);
       gl.deleteProgram(prog);
@@ -155,6 +192,7 @@ export function create2DRenderer(c) {
       ctx.putImageData(new ImageData(pixels, w, stripH), 0, y0);
       return true;
     },
+    present() {},
     destroy() {},
   };
 }

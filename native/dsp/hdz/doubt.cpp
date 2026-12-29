@@ -58,4 +58,46 @@ void CarrierNoise::add_doubts(const float *z, const float *scale, const uint8_t 
   }
 }
 
+void CarrierNoise::add_doubts_from_band(const float *band0, const float *band1, const float *g0r, const float *g0i,
+                                        const float *g1r, const float *g1i, const float *agree, const float *scale,
+                                        const uint8_t *cell, float inv_mean, float u, uint8_t *c) {
+  const auto eq_at = [&](int i, float &re, float &im) {
+    const float ar = band0[2 * i], ai = band0[2 * i + 1];
+    re = ar * g0r[i] - ai * g0i[i];
+    im = ar * g0i[i] + ai * g0r[i];
+    if (band1) {
+      const float sg = agree[i >= HALF];
+      const float br = band1[2 * i], bi = band1[2 * i + 1];
+      re += sg * (br * g1r[i] - bi * g1i[i]);
+      im += sg * (br * g1i[i] + bi * g1r[i]);
+    }
+  };
+  if (tick_++ % kCarrierEvery == 0) {
+    if (err_.empty()) err_.assign(NB, 1.0f), worse_.reserve(NB), worse_w_.reserve(NB);
+    for (int half = 0; half < 2; half++) {
+      const float k = scale[half];
+      for (int i = half ? HALF : 0; i < (half ? NB : HALF); i++) {
+        if (!cell[i]) continue;
+        float re, im;
+        eq_at(i, re, im);
+        const float ar = std::abs(re * k), ai = std::abs(im * k);
+        const float er = ar - (ar > 0.67f ? 0.894f : 0.447f), ei = ai - (ai > 0.67f ? 0.894f : 0.447f);
+        err_[i] += kCarrierRate * ((er * er + ei * ei) * inv_mean - err_[i]);
+      }
+    }
+    worse_.clear(), worse_w_.clear();
+    for (int i = 0; i < NB; i++)
+      if (err_[i] > kCarrierWorse) worse_.push_back(uint16_t(i)), worse_w_.push_back(1 / err_[i]);
+  }
+  for (size_t n = 0; n < worse_.size(); n++) {
+    const int i = worse_[n];
+    float re, im;
+    eq_at(i, re, im);
+    const float k = scale[i >= HALF], ar = std::abs(re * k), ai = std::abs(im * k), w = worse_w_[n];
+    const bool s = std::min(ar, ai) * (4 * u) * w < kDoubtT;
+    const bool l = std::min(std::abs(ar - 0.67f), std::abs(ai - 0.67f)) * (2 * u) * w < kDoubtT;
+    c[NB - 1 - i] |= uint8_t(s * kSignDoubtCarrier | l * kLevelDoubtCarrier);
+  }
+}
+
 }  // namespace hdz

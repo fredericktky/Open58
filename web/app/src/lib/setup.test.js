@@ -36,6 +36,8 @@ group('automatic setup', () => {
   it('shows 30 pictures a second from three feeds on, and all of them on a feed shown alone', () => {
     expect([1, 2, 3, 9].map((n) => maxFps('auto', n, false))).toEqual([0, 0, 30, 30]);
     expect(maxFps('auto', 4, true)).toBe(0);
+    expect(maxFps('auto', 6, false, true)).toBe(0); // with an NVIDIA card all of them
+    expect(maxFps('30', 6, false, true)).toBe(30);
     expect(maxFps('full', 9, false)).toBe(0);
     expect(maxFps('30', 1, true)).toBe(30);
   });

@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -11,6 +12,7 @@
 #include "mode.h"
 
 namespace hdz {
+namespace cuda { class BlockDecoder; }
 
 // Samples in, RGBX frames out. Single-threaded; nothing is allocated in push. While unlocked nothing is
 // delivered (the caller keeps showing its last frame).
@@ -29,6 +31,7 @@ class Decoder {
   // mode.w * mode.h * 4 bytes, valid during the call
   using FrameFn = std::function<void(const uint8_t *rgbx, const Mode &mode)>;
   explicit Decoder(Options o = {});
+  ~Decoder();
   Decoder(const Decoder &) = delete;  // the front end's callback points at this object: hold it by pointer
   Decoder &operator=(const Decoder &) = delete;
   void push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b = nullptr);
@@ -36,12 +39,17 @@ class Decoder {
   const Osd &osd() const { return fe_.osd(); }  // the data link's state (same thread as push)
   Profile profile() const;  // seconds per stage so far
   // The last frame's 8 x 8 halves past the hide's limit, over all of them (HideState::damaged_share); 0 without a Hide.
-  float damaged() const { return hidden_ && last_mode_ ? hidden_->damaged_share(*last_mode_) : 0.f; }
+  float damaged() const {
+    if (gpu_damaged_ >= 0.f) return gpu_damaged_;
+    return hidden_ && last_mode_ ? hidden_->damaged_share(*last_mode_) : 0.f;
+  }
 
  private:
   FrontEnd fe_;
   std::vector<uint8_t> rgbx_;
   std::optional<HideState> hidden_;  // Options::hide (none: 0): blocks.h Hide's memory, of the picture in rgbx_
+  std::unique_ptr<cuda::BlockDecoder> cuda_blocks_;
+  float gpu_damaged_ = -1.f;
   float hide_, hide_colour_;
   const Mode *last_mode_ = nullptr;
   const FrameFn *on_frame_ = nullptr;

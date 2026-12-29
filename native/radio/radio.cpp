@@ -45,6 +45,11 @@ void boost_thread(const char *what, int nice) {
   const int p = nice <= -15 ? THREAD_PRIORITY_TIME_CRITICAL : nice <= -10 ? THREAD_PRIORITY_HIGHEST : nice < 0 ? THREAD_PRIORITY_ABOVE_NORMAL
               : nice > 0 ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_NORMAL;
   const bool ok = SetThreadPriority(GetCurrentThread(), p);
+  // (its name for profilers and debuggers; looked up, as Windows has it only since 10)
+  using Describe = HRESULT(WINAPI *)(HANDLE, PCWSTR);
+  static const auto describe = reinterpret_cast<Describe>(
+      reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription")));
+  if (describe) describe(GetCurrentThread(), std::wstring(what, what + std::strlen(what)).c_str());
   KP_LOGI("radio: %s thread %lu nice %d (priority %d): %s", what, GetCurrentThreadId(), nice, p, ok ? "ok" : "refused");
 }
 #else
@@ -245,6 +250,10 @@ void Radio::close() {
   _q.clear();
 }
 
+#if KP_HDZ
+void unpack16_a(const uint8_t *words, int16_t *out, size_t n);  // watch_hdz.cpp
+#endif
+
 // Receiver stream thread: copy only.
 void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, double fs, double centre, double shift,
                     double gain_db, bool hole) {
@@ -271,7 +280,17 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
       _pool.pop_back();
     }
   }
-  v.assign(b, b + n);
+#if KP_HDZ
+  const bool a_only = _a_only;
+  if (a_only) {
+    v.resize(n / 2);
+    unpack16_a(b, reinterpret_cast<int16_t *>(v.data()), n / 8);
+  } else
+#else
+  const bool a_only = false;
+#endif
+    v.assign(b, b + n);
+  bool wake;
   {
     std::lock_guard<std::mutex> l(_qm);
     if (_q.size() >= _qcap) {
@@ -279,10 +298,11 @@ void Radio::on_bank(const uint8_t *b, size_t n, uint64_t seq, uint32_t gen, doub
       _q.pop_front();
       _dropped++;
     }
-    _q.push_back(Bank{std::move(v), seq, gen, fs, centre, shift, gain_db, t_now, hole});
+    _q.push_back(Bank{std::move(v), seq, gen, fs, centre, shift, gain_db, t_now, hole, a_only});
+    wake = hole || _q.size() >= static_cast<size_t>(_wake_banks);
   }
   _banks++;
-  _qcv.notify_one();
+  if (wake) _qcv.notify_one();
 }
 
 // Windows only so far (not tried on Android or in the browser); KEPYUR_NO_PACK=1 goes back to 12-bit samples.
@@ -466,6 +486,9 @@ void Radio::dsp_loop() {
     bool idle;
     {
       std::unique_lock<std::mutex> l(_qm);
+      // (_wake_banks: with some there but fewer, a stream that stopped: they are taken after 10 ms)
+      const size_t few = static_cast<size_t>(_wake_banks);
+      if (few > 1 && _q.empty()) _qcv.wait_for(l, std::chrono::milliseconds(10), [&] { return _q.size() >= few || _stop; });
       _qcv.wait_for(l, std::chrono::milliseconds(200), [&] { return !_q.empty() || _stop; });
       idle = _q.empty();
       if (!idle) {
@@ -582,6 +605,8 @@ void Radio::dsp_loop() {
         begin_spectrum();
       }
     }
+    // (banks of one antenna still queued from the HDZero watch before: nothing else reads them)
+    if (b.a_only && !(mode == Mode::Watch && kind == Kind::Hdz)) mode = Mode::Idle;
     switch (mode) {
     case Mode::Watch:
 #if KP_HDZ

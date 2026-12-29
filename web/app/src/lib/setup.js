@@ -74,8 +74,9 @@ export function describe(setup, feeds, cores) {
   return `${n} adapter${n === 1 ? '' : 's'}: using ${what}.`;
 }
 
-/** HDZero pictures a second for a feed, 0 = all: with three feeds and more side by side 30 is enough, and saves a lot. */
-export const maxFps = (pref, count, solo) => (pref === 'full' ? 0 : pref === '30' ? 30 : count >= 3 && !solo ? 30 : 0);
+/** HDZero pictures a second for a feed, 0 = all: with three feeds and more side by side 30 is enough, and saves a lot. Not
+ *  with an NVIDIA card doing the decoding (gpu): then the pictures cost next to nothing more (docs/WINDOWS-PERFORMANCE.md). */
+export const maxFps = (pref, count, solo, gpu = false) => (pref === 'full' ? 0 : pref === '30' ? 30 : count >= 3 && !solo && !gpu ? 30 : 0);
 
 export const FPS_KEY = 'kepyur-host:fps';
 export function loadFpsPref(store = globalThis.localStorage) {

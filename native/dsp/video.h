@@ -39,6 +39,9 @@ struct Frame {
   const VideoStd *std;  // the analog standard (nullptr: an HDZero picture, its mode's size: 960 x 720, 720 x 536, 1440 x 1080)
   int y0 = 0, y1 = height;  // the lines that are new with this frame (unless said: all of them) ...
   LineTimes times{};    // ... and when they were taken
+  // HDZero with Radio::set_coded: the picture still coded (hdz::block_rows), from line y0 on; data is nullptr then.
+  const uint32_t *blocks = nullptr;
+  int units = 0, luma_cells = 0, chroma_cells = 0;  // units of 16 x 8 pixels a row, and their blocks' cells (hdz::Unit)
   bool finished() const { return y1 >= height; }
 };
 using FrameSink = std::function<void(const Frame &)>;

@@ -3,6 +3,7 @@ import { parseStatus, pictureAspect } from './status.js';
 import { HDZERO } from './kinds.js';
 import { createCanvasRenderer } from './canvasRenderer.js';
 import { parseKpFrame } from './kpFrame.js';
+import { createLatestFrame } from './latestFrame.js';
 
 export function createObsViewer(target = {}) {
   let ws = null;
@@ -28,6 +29,10 @@ export function createObsViewer(target = {}) {
     destroy,
   });
 
+  function tellPixels() {
+    if (renderer && ws && ws.readyState === WebSocket.OPEN) ws.send(`pixels ${renderer.coded ? 0 : 1}`);
+  }
+
   function attachCanvas(c) {
     if (renderer) {
       renderer.destroy();
@@ -35,6 +40,7 @@ export function createObsViewer(target = {}) {
     }
     if (c) {
       renderer = createCanvasRenderer(c);
+      tellPixels();
       if (renderer && pendingAck && ws && ws.readyState === WebSocket.OPEN) {
         pendingAck = false;
         ws.send('ack');
@@ -55,6 +61,12 @@ export function createObsViewer(target = {}) {
     return `${proto}://${location.host}/ws/view${qs ? `?${qs}` : ''}`;
   }
 
+  const latest = createLatestFrame((buf, pkt, show) => {
+    if (!renderer) return;
+    const drawn = pkt.kind === 'coded' ? !!renderer.drawCoded?.(buf, pkt, show) : renderer.draw(buf, pkt.w, pkt.h, pkt.y0, pkt.y1, pkt.offset, show);
+    if (drawn) viewer.hasFrame = true;
+  }, () => renderer?.present());
+
   function paintBinaryFrame(buf) {
     const pkt = parseKpFrame(buf);
     if (!pkt) return;
@@ -63,7 +75,7 @@ export function createObsViewer(target = {}) {
       pendingAck = true;
       return;
     }
-    if (renderer.draw(buf, pkt.w, pkt.h, pkt.y0, pkt.y1, pkt.offset)) viewer.hasFrame = true;
+    latest.put(buf, pkt);
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send('ack');
     }
@@ -130,6 +142,7 @@ export function createObsViewer(target = {}) {
     ws = new WebSocket(buildWsUrl());
     ws.binaryType = 'arraybuffer';
     ws.onmessage = onMessage;
+    ws.onopen = tellPixels;
     ws.onclose = () => {
       if (destroyed) return;
       viewer.state = 'disconnected';

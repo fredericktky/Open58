@@ -626,7 +626,8 @@ struct UnitParse {
   float luma[2], colour[2];  // each block's damage: luma block j's, Cb's and Cr's
   int32_t cv[2][16];         // Cb's and Cr's values
 };
-template <Unit K, class D>
+// PIXELS: false for block_rows, which wants the damage and the colour's values and draws nothing.
+template <Unit K, class D, bool PIXELS = true>
 [[gnu::always_inline]] inline void unit_of(const uint8_t *unit, float *y, float *cb, float *cr, UnitParse &p) {
   constexpr int LC = K.luma, CC = K.chroma, W = widest<K>();
   int32_t coef[32];
@@ -634,9 +635,9 @@ template <Unit K, class D>
     const uint8_t *lu = unit + LC * j, *ch = unit + 2 * LC + CC * j;
     D dl = D::template of<LC>(lu), dc = D::template of<CC>(ch);
     luma(block_bits<LC>(lu), coef, dl);
-    idct<8, 32, 7, 6>(coef, LUMA_SCALE, y + 8 * j, W);
+    if constexpr (PIXELS) idct<8, 32, 7, 6>(coef, LUMA_SCALE, y + 8 * j, W);
     chroma(block_bits<CC>(ch), p.cv[j], dc);
-    idct<16, 16, 5, 4>(p.cv[j], CHROMA_SCALE, j ? cr : cb, W);
+    if constexpr (PIXELS) idct<16, 16, 5, 4>(p.cv[j], CHROMA_SCALE, j ? cr : cb, W);
     p.luma[j] = dl.levels(LUMA_SCALE / 8, LUMA_HEADER), p.colour[j] = dc.levels(CHROMA_SCALE / 8, CHROMA_HEADER);
   }
 }
@@ -644,7 +645,7 @@ template <Unit K, class D>
 // What is kept of a unit (blocks.h Hide), its blocks as they came already in y, cb, cr (p: as unit_of parsed them,
 // with their doubts' damage; d: its cells' doubts). Hide's memory is unit n's: each of its four blocks is shown as it
 // came and remembered (Hide::shown), or kept: shown again as it was last shown, from the cells it was shown from.
-template <Unit K>
+template <Unit K, bool PIXELS = true>
 void keep(const uint8_t *unit, const Hide &hide, size_t n, const UnitParse &p, Doubts d, float *y, float *cb,
           float *cr) {
   constexpr int LC = K.luma, CC = K.chroma, U = K.cells(), W = widest<K>();
@@ -695,14 +696,14 @@ void keep(const uint8_t *unit, const Hide &hide, size_t n, const UnitParse &p, D
     age[j] = uint8_t(keep_l ? age[j] + 1 : 0), age[2 + j] = uint8_t(keep_c ? age[2 + j] + 1 : 0);
     if (!keep_l) {
       std::memcpy(was + lo, unit + lo, LC);
-    } else if (!same_bits(unit + lo, was + lo, LC)) {  // (the same stream bits: the block as decoded already)
+    } else if (PIXELS && !same_bits(unit + lo, was + lo, LC)) {  // (the same stream bits: the block as decoded already)
       int32_t coef[32];
       NoDamage none;
       luma(block_bits<LC>(was + lo), coef, none);
       idct<8, 32, 7, 6>(coef, LUMA_SCALE, y + 8 * j, W);
     }
-    if (keep_c) idct<16, 16, 5, 4>(shown_c, CHROMA_SCALE, j ? cr : cb, W);
-    else std::memcpy(was + co, unit + co, CC);
+    if (!keep_c) std::memcpy(was + co, unit + co, CC);
+    else if constexpr (PIXELS) idct<16, 16, 5, 4>(shown_c, CHROMA_SCALE, j ? cr : cb, W);
   }
 }
 
@@ -757,6 +758,44 @@ template <Unit K>
   else rows<K, false>(mode, cells, n_cells, rgbx, row0, row1, prof, nullptr);
 }
 
+// block_rows for one kind of unit: what decode_rows would draw, as the bits it would draw it from.
+template <Unit K>
+void coded_rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint32_t *out, int row0, int row1,
+                const Hide *hide) {
+  constexpr int U = K.cells(), LC = K.luma, CC = K.chroma;
+  n_cells = std::min(n_cells, mode.stream());
+  uint8_t pad[U];
+  for (size_t n = size_t(row0) * mode.units, end = size_t(row1) * mode.units; n < end; n++) {
+    const size_t at = n * U;
+    const uint8_t *unit = cells + at;
+    if (at + U > n_cells) {  // (as rows' padding)
+      std::memset(pad, hide ? kSignDoubt | kLevelDoubt | kSignDoubtCarrier | kLevelDoubtCarrier : 0, U);
+      if (at < n_cells) std::memcpy(pad, cells + at, n_cells - at);
+      unit = pad;
+    }
+    if (hide) {
+      if (const Doubts d = doubts_of<U>(unit); d.any) {
+        UnitParse p;
+        unit_of<K, Damage, false>(unit, nullptr, nullptr, nullptr, p);
+        keep<K, false>(unit, *hide, n, p, d, nullptr, nullptr, nullptr);
+        unit = hide->shown + n * U;  // each block's cells as it is to be shown
+      } else {  // nothing doubted: no damage, so nothing to parse; shown as it came
+        std::memcpy(hide->shown + n * U, unit, U);
+        std::memset(hide->age + 4 * n, 0, 4);
+        hide->damaged[n] = 0;
+      }
+    }
+    uint32_t *const o = out + (n - size_t(row0) * mode.units) * kBlockWords;
+    const Bits b[4] = {block_bits<LC>(unit), block_bits<LC>(unit + LC), block_bits<CC>(unit + 2 * LC),
+                       block_bits<CC>(unit + 2 * LC + CC)};
+    static_assert(4 * LC <= 128 && 4 * CC <= 64);
+    for (int j = 0; j < 2; j++) {
+      for (int w = 0; w < 4; w++) o[4 * j + w] = uint32_t(b[j].x >> (96 - 32 * w));
+      for (int w = 0; w < 2; w++) o[8 + 2 * j + w] = uint32_t(b[2 + j].x >> (96 - 32 * w));
+    }
+  }
+}
+
 static_assert(std::all_of(std::begin(kModes), std::end(kModes),
                           [](const Mode *m) {
                             return m->unit == kUnit62 || m->unit == kUnit54 || m->unit == kUnit56 || m->unit == kUnit66;
@@ -773,6 +812,14 @@ void decode_rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t
   else if (mode.unit == kUnit54) rows_of<kUnit54>(mode, cells, n_cells, rgbx, row0, row1, prof, hide);
   else if (mode.unit == kUnit56) rows_of<kUnit56>(mode, cells, n_cells, rgbx, row0, row1, prof, hide);
   else rows_of<kUnit66>(mode, cells, n_cells, rgbx, row0, row1, prof, hide);
+}
+
+void block_rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint32_t *out, int row0, int row1,
+                const Hide *hide) {
+  if (mode.unit == kUnit62) coded_rows<kUnit62>(mode, cells, n_cells, out, row0, row1, hide);
+  else if (mode.unit == kUnit54) coded_rows<kUnit54>(mode, cells, n_cells, out, row0, row1, hide);
+  else if (mode.unit == kUnit56) coded_rows<kUnit56>(mode, cells, n_cells, out, row0, row1, hide);
+  else coded_rows<kUnit66>(mode, cells, n_cells, out, row0, row1, hide);
 }
 
 }  // namespace hdz

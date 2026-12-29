@@ -9,8 +9,11 @@
   Settings panel replaces the buttons and boxes that were spread over the toolbar and the Tune window.
 - **Easier to pick pilots.** After a scan, **Watch** with one adapter; with several, **Show all** puts a pilot on each screen, or
   choose the screen next to a pilot. The app now says "screen" for what it called a feed.
+- **Six HDZero feeds with an NVIDIA card (Windows).** The card decodes them (CUDA, on by itself), and the browser gets the
+  pictures still compressed. Six simulated 540p90 feeds: about 82 fps each on an RTX 3050 laptop, where they had about 20. Not
+  tested with six real adapters yet.
 - **30 fps for many feeds.** HDZero pictures nobody needs are thrown away before they are decoded and drawn: automatic from
-  three feeds on, full speed for a feed shown alone.
+  three feeds on without an NVIDIA card, full speed for a feed shown alone.
 - **Experimental: one MT7921AU as two feeds** on neighbouring channels (Settings → Dual mode), from 80 MS/s. All MT7921AU
   reception now uses larger USB packets.
 - **Hide broken blocks is off by default.** On HDZero the picture looks better without it. The setting is still there, except

@@ -54,6 +54,9 @@ bool fd_is_mt7921(int fd) {
 
 // BirriaSDR's number for the adapter at bus / port (it knows bus and address), -1 if it is not there.
 int device_index(int bus, const std::string &port) {
+#ifdef KP_SIM_ADAPTERS
+  return 0;  // (open58-sim: tools/sim_birriasdr.cpp)
+#endif
   int address = -1;
   libusb_context *ctx = nullptr;
   if (libusb_init(&ctx) != 0) return -1;

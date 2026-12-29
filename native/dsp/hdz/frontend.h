@@ -7,9 +7,11 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <vector>
 
 #include "datalink.h"
+#include "iq_part.h"
 #include "doubt.h"
 #include "mode.h"
 #include "mrc.h"
@@ -17,6 +19,12 @@
 #include "symbol_kind.h"
 
 namespace hdz {
+namespace cuda {
+class Equalizer;
+class GpuFrontEnd;
+class Resampler;
+struct FeBatchResult;
+}  // namespace cuda
 
 struct Status {
   bool locked;
@@ -74,6 +82,7 @@ class FrontEnd {
   // them: same count, lined up with the first's).
   // band: the wide (every mode but one) or the narrow (540p60), as band.h tells it.
   explicit FrontEnd(double offset_hz = -1.98e6, int avg_cycles = 8, int antennas = 1, Band band = Band::Wide);
+  ~FrontEnd();
   // on_frame gets one byte per cell, its four stream bits (thumb.stream_bits, XOR pattern applied; doubt.h kCellBits)
   // and above them whether they are to be doubted (kSignDoubt, kLevelDoubt; set_doubt), only for frames whose preamble and
   // whole picture were received while locked, and the VTX's mode (mode.h), which says how the cells make a
@@ -84,6 +93,12 @@ class FrontEnd {
   // names a mode the decoder does not take (mode.h undecoded_mode: the frames of such a mode read as one of the
   // decoder's, and decode to noise); those are counted (Status::held).
   void push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b = nullptr);
+  // Fused full-GPU path: runs Resample + Acquire/Track/FFT/PLL + Equalize/MRC/Demap/Doubt in VRAM via cuda::Scheduler,
+  // then runs scalar framing/OSD on CPU and delivers frames/strips to `on_frame`. Returns false if full-GPU is off/unavailable.
+  bool push_gpu_iq(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b = nullptr,
+                   bool timed = false);
+  // The same with samples in memory the GPU reads itself (cuda::IqBatch), 262144 pairs in all at the most.
+  bool push_gpu_parts(const IqPart *parts, size_t n, const FrameFn &on_frame) { return push_gpu(parts, n, on_frame, false, true); }
   // The same after the resampler: the band's samples (27 MS/s, 17 narrow) with the carrier at 0 Hz, as a Resampler of
   // the band writes them (so the resampler can run on another thread). A front end fed only this way never uses its
   // own resampler.
@@ -168,7 +183,18 @@ class FrontEnd {
   struct Rows {
     int from = 0, to = 0;
   };
-  Rows frame_symbol(uint64_t s, int ph, const Equalized &e);
+  struct GpuCellsIn {
+    uint8_t *cells;       // 896 bytes from GPU demap (carrier j at [888 - j])
+    float own_share;
+    const cf *band0;
+    const cf *band1;
+    const float *g0r, *g0i, *g1r, *g1i;
+    const float *agree;
+  };
+  Rows frame_symbol(uint64_t s, int ph, const Equalized &e, const GpuCellsIn *gpu = nullptr);
+  bool push_gpu(const IqPart *parts, size_t n, const FrameFn &on_frame, bool timed, bool pinned);
+  bool equalize_batch_gpu(const std::vector<EqIn> &batch, const FrameFn &on_frame, bool timed);
+  void take_cells_gpu(int ph, const float *scale, float err, const GpuCellsIn &gpu);
   void start_frame(uint64_t s, bool picture);  // a frame begins, at its header or on schedule
   uint64_t own_span() const;                   // symbols after the frame's start within which a header is its own
   bool told_by_status();                       // the VTX's status packets name its mode
@@ -300,6 +326,19 @@ class FrontEnd {
   // Two antennas: the gains with the antennas' weights in them, worked out with the gains (equalizer's side; here at
   // the end, so that the members above stay where they were)
   Mrc mrc_;
+  // Optional NVIDIA CUDA backends (desktop only; null when CUDA is unavailable/disabled or chunk size is small)
+  bool cuda_rs_decided_ = false;
+  bool gpu_fe_decided_ = false;
+  std::unique_ptr<cuda::Resampler> cuda_rs_;
+  std::unique_ptr<cuda::Equalizer> cuda_eq_;
+  std::unique_ptr<cuda::GpuFrontEnd> gpu_fe_;
+  std::unique_ptr<cuda::FeBatchResult> gpu_fe_res_;
+  bool gpu_unread_ = false;   // push_gpu_iq: the frame in progress had UNREAD symbols in a row that could not be read
+  uint64_t gpu_length_ = 0;   // ... and the symbols from a frame's start to its last cells, of the last frame without (0: none)
+  std::vector<EqIn> sync_batch_;
+  std::vector<std::vector<EqIn>> sync_spare_;
+  struct EqBatchScratch;
+  std::unique_ptr<EqBatchScratch> eq_scratch_;
 };
 
 }  // namespace hdz

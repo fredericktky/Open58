@@ -7,6 +7,8 @@
 
 #include "blocks.h"
 #include "cores.h"
+#include "cuda_blocks.h"
+#include "cuda_runtime.h"
 #include "log.h"
 #include "radio.h"
 #include "receiver.h"
@@ -19,6 +21,7 @@ namespace kp {
 namespace {
 constexpr double kScanCapture = 0.03; // s of IQ per scan step: the decoder's lock-on reads ~10 ms, then tracks
 constexpr int kGainBanks = 488;       // the gain controller's stretch: 100 ms
+constexpr int kRawBanks = 24;         // banks in one go to the GPU front end: 4.92 ms
 constexpr int kAvgCycles = 8;         // scattered-pilot cycles the front end's channel estimate averages
 // Latency's fixed part, ms: the mean age of `rows` picture rows when the equalizer gives them out together (a
 // whole frame, or a strip). Half of their share of the symbols a frame's picture takes (mode.h picture_symbols), and
@@ -53,6 +56,10 @@ void unpack16_b_range(const uint8_t *__restrict p, int16_t *__restrict out, size
   }
 }
 
+}  // namespace
+void unpack16_a(const uint8_t *words, int16_t *out, size_t n) { unpack16_a_range(words, out, 0, n); }
+namespace {
+
 // One bank of LA words -> int16 I, Q as wsdr_probe writes .cs16 (the LA value x 16): what the decoder was checked on.
 void unpack16(const std::vector<uint8_t> &data, std::vector<int16_t> &out) {
   const size_t ns = data.size() / 8;
@@ -72,6 +79,9 @@ void unpack16b(const std::vector<uint8_t> &data, std::vector<int16_t> &a, std::v
 }  // namespace
 
 void Radio::start_hdz() {
+  // Pre-warm CUDA (wake dGPU, retain primary context, JIT PTX) before USB streaming starts so the first live
+  // watch never stalls the real-time DSP or decode threads.
+  (void)hdz::cuda::available();
   _fdropped = 0;
   _edropped = 0;
   {
@@ -110,6 +120,10 @@ void Radio::stop_hdz() {
     _hdq.clear();
   }
   _rs.reset();
+  _cuda_rs.reset();
+  _gpu_full = false, _wake_banks = 1, _a_only = false;
+  _gpu_iq.clear(), _gpu_iq_b.clear(), _raw.reset(), _raw_b.reset();
+  _gpu_banks = 0, _gpu_hole = false;
   std::lock_guard<std::mutex> l(_bm);
   _bq.clear();
 }
@@ -118,7 +132,12 @@ void Radio::stop_hdz() {
 void Radio::reset_hdz() {
   ++_watch_id;
   _probe = {};
+  _gpu_behind = 0;
   _rs.reset();
+  _cuda_rs.reset();
+  _gpu_full = false, _wake_banks = 1, _a_only = false;
+  _gpu_iq.clear(), _gpu_iq_b.clear(), _raw.reset(), _raw_b.reset();
+  _gpu_banks = 0, _gpu_hole = false;
   _lv_power = _lv_power_b = 0;
   _lv_banks = 0, _lv_off = false;
   {
@@ -217,9 +236,25 @@ void Radio::watch_hdz(Bank &b) {
     _ant_active = best ? 0 : -1;
     _lv_power = _lv_power_b = 0;
     _lv_banks = 0, _lv_off = false;
-    KP_LOGI("radio: watching, carrier at %+.3f MHz of the centre %.1f MHz, %s", b.shift_hz / 1e6, b.centre_hz / 1e6,
-            two ? "two antennas, combined" : best ? "two antennas, the better one at a time" : "one antenna");
+    _cuda_rs.reset();
+    _gpu_full = false;
+    _gpu_iq.clear(), _gpu_iq_b.clear(), _raw.reset(), _raw_b.reset();
+    _gpu_banks = 0, _gpu_hole = false;
+    _gpu_prep = hdz::AntennaPrep();
+    if (_gpu_behind < kGpuBehind && hdz::cuda::available(hdz::cuda::kStageFullGpu)) {
+      _gpu_full = true;
+      _wake_banks = _strips ? 2 : 8;
+    } else if (hdz::cuda::available(hdz::cuda::kStageAsyncResample)) {
+      auto cr = std::make_unique<hdz::cuda::Resampler>(b.shift_hz, _band.load(), two ? 2 : 1);
+      if (cr->init()) _cuda_rs = std::move(cr);
+    }
+    _a_only = !two && !best;
+    KP_LOGI("radio: watching, carrier at %+.3f MHz of the centre %.1f MHz, %s%s", b.shift_hz / 1e6, b.centre_hz / 1e6,
+            two ? "two antennas, combined" : best ? "two antennas, the better one at a time" : "one antenna",
+            _gpu_full ? " (NVIDIA CUDA full pipeline)" : _cuda_rs ? " (NVIDIA CUDA)" : "");
   } else if (b.gen != _gen_seen) {
+    if (_gpu_full) flush_gpu_full();
+    else flush_gpu_resample(true);
     // same settings: keep the front end; it re-locks onto the restarted stream within a frame
     std::string why;
     if (_rx) why = _rx->status().last_fault;
@@ -232,7 +267,11 @@ void Radio::watch_hdz(Bank &b) {
   const size_t ns_bank = b.data.size() / 8;
   const bool best_fast = _best && !_rec && _fe_locked && _fe_reading >= hdz::AntennaSelect::kWeakDb &&
                          _sel.fill() == 0 && (ns_bank % hdz::AntennaSelect::BLOCK) == 0 && ns_bank >= kSkew;
-  if (best_fast) {
+  if (b.a_only && (_two || _best)) return;  // (from the watch before this one)
+  if (b.a_only) {
+    _hiq.resize(b.data.size() / 2);
+    std::memcpy(_hiq.data(), b.data.data(), b.data.size());
+  } else if (best_fast) {
     // Locked on a clean signal in Best mode: AntennaSelect will not switch mid-bank, so only unpack the
     // active antenna in full and the inactive antenna on its STAT measurement windows (+ SKEW tail for B).
     _hiq.resize(2 * ns_bank);
@@ -273,6 +312,48 @@ void Radio::watch_hdz(Bank &b) {
     _sel.process_ahead(_hiq.data(), _hiq_b.data() + 2 * kSkew, _hiq.size() / 2, _fe_locked, _fe_reading);
     _ant_active = _sel.active();
   }
+  if (_gpu_full && _gpu_behind >= kGpuBehind) {
+    KP_LOGW("radio: the graphics card cannot keep up with this many feeds: this one goes on on the CPU");
+    _rs.reset();  // (as a new watch, from the next bank on)
+    return;
+  }
+  if (_gpu_full) {
+    // Straight into memory the GPU reads: at 40 MS/s a feed's every extra copy is 320 MB/s of the PC's memory, and with
+    // six feeds and a browser drawing them the memory is what runs out first.
+    const auto batch = [&](std::unique_ptr<hdz::cuda::IqBatch> &r, const std::vector<int16_t> &v) {
+      if (!r) {
+        {
+          std::lock_guard<std::mutex> l(_fqm);
+          if (!_rawpool.empty()) r = std::move(_rawpool.back()), _rawpool.pop_back();
+        }
+        if (!r) r = std::make_unique<hdz::cuda::IqBatch>();
+        r->clear();
+      }
+      return r->reserve(kRawBanks * 2 * 8192) && r->add(v.data(), v.size());
+    };
+    if (!batch(_raw, _hiq) || (_two && !batch(_raw_b, _hiq_b))) {
+      KP_LOGW("radio: no memory for the CUDA front end, going on without it");
+      _gpu_full = false, _raw.reset(), _raw_b.reset(), _gpu_banks = 0, _wake_banks = 1;
+      return;
+    }
+    _gpu_t0 = b.t;
+    _gpu_t1 = t_in;
+    _gpu_hole = _gpu_hole || b.hole;
+    // 24 banks = 4.92 ms normal (~125 OFDM symbols/batch, ~200 GPU submissions/sec/feed), 8 banks = 1.64 ms in strips.
+    const int target = _strips ? 8 : kRawBanks;
+    if (++_gpu_banks >= target || b.hole) flush_gpu_full();
+    return;
+  }
+  if (_cuda_rs) {
+    _gpu_iq.insert(_gpu_iq.end(), _hiq.begin(), _hiq.end());
+    if (_two) _gpu_iq_b.insert(_gpu_iq_b.end(), _hiq_b.begin(), _hiq_b.end());
+    _gpu_t0 = b.t;
+    _gpu_t1 = t_in;
+    _gpu_hole = _gpu_hole || b.hole;
+    const int target = _strips ? 4 : 8;  // 0.82 ms in strip mode, 1.64 ms normal (double-buffered async on GPU)
+    if (++_gpu_banks >= target || b.hole) flush_gpu_resample(b.hole);
+    return;
+  }
   std::vector<std::complex<float>> y;
   {
     std::lock_guard<std::mutex> l(_fqm);
@@ -302,10 +383,85 @@ void Radio::watch_hdz(Bank &b) {
   queue_block(blk);
 }
 
+void Radio::collect_gpu_resample() {
+  if (!_cuda_rs || !_cuda_rs->has_pending()) return;
+  const size_t nout = _cuda_rs->pending_output_count();
+  std::vector<std::complex<float>> y, y_b;
+  {
+    std::lock_guard<std::mutex> l(_fqm);
+    if (!_fpool.empty()) { y = std::move(_fpool.back()); _fpool.pop_back(); }
+    if (_gpu_pend_two && !_fpool.empty()) { y_b = std::move(_fpool.back()); _fpool.pop_back(); }
+  }
+  y.resize(nout);
+  if (_gpu_pend_two) y_b.resize(nout);
+  const size_t got = _cuda_rs->collect_async(y.data(), _gpu_pend_two ? y_b.data() : nullptr);
+  if (got == SIZE_MAX) {
+    KP_LOGW("radio: CUDA resampler failed, falling back to CPU");
+    _cuda_rs.reset();
+    return;
+  }
+  y.resize(got);
+  if (_gpu_pend_two) y_b.resize(got);
+  FBlock blk{std::move(y), std::move(y_b), {}, _gpu_pend_watch, _gpu_pend_band, _gpu_pend_shift,
+             {_gpu_pend_t0, _gpu_pend_t1}, _gpu_pend_hole};
+  queue_block(blk);
+}
+
+void Radio::flush_gpu_resample(bool sync_now) {
+  // Collect the previous in-flight batch first: it has had ~1.6 ms to finish on GPU, so stream_sync returns at once.
+  collect_gpu_resample();
+  if (_gpu_banks == 0 || !_cuda_rs) {
+    _gpu_iq.clear(), _gpu_iq_b.clear();
+    _gpu_banks = 0, _gpu_hole = false;
+    return;
+  }
+  const size_t pairs = _gpu_iq.size() / 2;
+  if (_two) _gpu_prep.process(_gpu_iq_b.data(), pairs);
+  const bool ok = _cuda_rs->submit_async(_gpu_iq.data(), pairs, _two ? _gpu_iq_b.data() : nullptr);
+  _gpu_iq.clear(), _gpu_iq_b.clear();
+  _gpu_banks = 0;
+  const bool hole = _gpu_hole;
+  _gpu_hole = false;
+  if (!ok) {
+    KP_LOGW("radio: CUDA resampler submit failed, falling back to CPU");
+    _cuda_rs.reset();
+    return;
+  }
+  _gpu_pend_watch = _watch_id;
+  _gpu_pend_band = _band.load();
+  _gpu_pend_shift = _rs_shift;
+  _gpu_pend_t0 = _gpu_t0;
+  _gpu_pend_t1 = _gpu_t1;
+  _gpu_pend_hole = hole;
+  _gpu_pend_two = _two;
+  if (sync_now) collect_gpu_resample();
+}
+
+void Radio::flush_gpu_full() {
+  if (_gpu_banks == 0) {
+    _gpu_hole = false;
+    return;
+  }
+  if (_two) _gpu_prep.process(_raw_b->data(), _raw_b->size() / 2);
+  FBlock blk{{}, {}, {}, _watch_id, _band.load(), _rs_shift, {_gpu_t0, _gpu_t1}, _gpu_hole, std::move(_raw), std::move(_raw_b)};
+  _gpu_banks = 0;
+  _gpu_hole = false;
+  queue_block(blk);
+}
+
 void Radio::queue_block(FBlock &blk) {
   {
     std::lock_guard<std::mutex> l(_fqm);
-    if (_fq.size() >= kFrontEndQueue) {  // the front end is behind: drop the oldest block (it re-locks), never wait
+    if (blk.raw && _fq.size() >= most_queued(blk)) {
+      // The GPU is behind: all that waits goes at once, one gap, and what follows is whole again. (One block at a time
+      // left a gap before every block, and a feed still looking for its signal, as six do when all start together, never had
+      // the 8 ms in one piece that it takes.)
+      for (FBlock &f : _fq) recycle(f), _fdropped++;
+      _fq.clear();
+      blk.hole = true;
+      _gpu_behind++;
+    }
+    if (_fq.size() >= most_queued(blk)) {  // the front end is behind: drop the oldest block (it re-locks), never wait
       recycle(_fq.front());
       _fq.pop_front();
       _fdropped++;
@@ -319,9 +475,10 @@ void Radio::queue_block(FBlock &blk) {
 }
 
 void Radio::recycle(FBlock &f) {
-  if (_fpool.size() >= 2 * kFrontEndQueue) return;
-  _fpool.push_back(std::move(f.y));
-  if (f.y_b.capacity()) _fpool.push_back(std::move(f.y_b));
+  if (f.y.capacity() && _fpool.size() < 2 * kFrontEndQueue) _fpool.push_back(std::move(f.y));
+  if (f.y_b.capacity() && _fpool.size() < 2 * kFrontEndQueue) _fpool.push_back(std::move(f.y_b));
+  for (auto *r : {&f.raw, &f.raw_b})
+    if (*r && _rawpool.size() < 16) _rawpool.push_back(std::move(*r));
 }
 
 // Antenna B's half of handle_watch: each block's bank of B through the delay and B's resampler, then the block to
@@ -453,54 +610,103 @@ void Radio::frontend_loop() {
       // samples came (queue empty); deep without a long block = every block slow (see the load).
       const double gap = std::chrono::duration<double>(ta - t_prev).count(), cpu = thread_cpu_s();
       const bool was_deep = deep;
-      deep = depth >= (deep ? kFrontEndQueue / 8 : kFrontEndQueue / 2);
+      const size_t most = most_queued(blk);
+      deep = depth >= std::max<size_t>(1, deep ? most / 8 : most / 2);
       if (fe && blk.watch == watch && (gap >= 0.020 || (deep && !was_deep)))
         KP_LOGW("stall: front end: %.1f ms since the block before, %.1f ms of it on the cpu, queue %zu of %zu, busy "
                 "%.0f of the last %lld ms, dropped front end %llu",
-                gap * 1e3, (cpu - cpu_prev) * 1e3, depth, kFrontEndQueue, busy * 1e3, (long long)(now_ms() - t0),
+                gap * 1e3, (cpu - cpu_prev) * 1e3, depth, most, busy * 1e3, (long long)(now_ms() - t0),
                 (unsigned long long)_fdropped.load());
       t_prev = ta;
       cpu_prev = cpu;
       if (!fe || blk.watch != watch) {
-        fe = std::make_shared<hdz::FrontEnd>(blk.shift, kAvgCycles, blk.y_b.empty() ? 1 : 2, blk.band);
+        const int n_ants = blk.raw ? (blk.raw_b ? 2 : 1) : (blk.y_b.empty() ? 1 : 2);
+        fe = std::make_shared<hdz::FrontEnd>(blk.shift, kAvgCycles, n_ants, blk.band);
         fe->set_doubt(true);  // the cells' doubts, for hiding blocks received badly (the decode thread's HideState)
         watch = blk.watch;
       }
-      std::vector<hdz::EqIn> syms;
-      {
-        std::lock_guard<std::mutex> l(_eqm);
-        if (!_epool.empty()) {
-          syms = std::move(_epool.back());
-          _epool.pop_back();
-        }
-      }
-      syms.clear();
-      fe->push_sync(blk.y.data(), blk.y.size(), syms, blk.y_b.empty() ? nullptr : blk.y_b.data());
-      if (blk.hole) holes = 2;  // this block's batch and the next: the zeros' symbols may come out with either
-      {  // for Best's selector on the DSP thread: is the antenna in use weak?
-        const hdz::Status st = fe->status();
-        _fe_locked = st.locked, _fe_reading = st.ant_snr_db[0];
-      }
-      busy += std::chrono::duration<double>(Clock::now() - ta).count();
-      {
-        std::lock_guard<std::mutex> l(_eqm);
-        if (syms.empty()) {
-          _epool.push_back(std::move(syms));
-        } else {
-          if (_eq.size() >= kEqQueue) {  // the equalizer is behind: drop the oldest batch, never wait
-            _epool.push_back(std::move(_eq.front().syms));
-            _eq.pop_front();
-            _edropped++;
-            _eq.front().gap = true;  // the batch after the drop
+      if (blk.raw) {
+        fe->set_strips(_strips ? _hdz_rows.load() : 0);
+        fe->set_doubt(_hide_blocks);
+        if (blk.hole) fe->equalize_hole();
+        _eq_ts = blk.ts;
+        _eq_ts[3] = Clock::now();
+        _eq_watch = blk.watch;
+        // What has come meanwhile goes with it, up to a normal batch: with low latency's small ones the GPU would spend its
+        // time on starting them (six feeds did not keep up).
+        std::array<FBlock, 4> more;
+        std::array<hdz::IqPart, 5> parts;
+        size_t n = 0, pairs = 0;
+        const auto part = [&](const FBlock &f) {
+          parts[n++] = {f.raw->data(), f.raw_b ? f.raw_b->data() : nullptr, f.raw->size() / 2};
+          pairs += f.raw->size() / 2;
+        };
+        part(blk);
+        {
+          std::lock_guard<std::mutex> l(_fqm);
+          while (n < parts.size() && !_fq.empty() && _fq.front().raw && _fq.front().watch == blk.watch && !_fq.front().hole &&
+                 pairs + _fq.front().raw->size() / 2 <= size_t(kRawBanks) * 8192) {
+            more[n - 1] = std::move(_fq.front());
+            _fq.pop_front();
+            part(more[n - 1]);
           }
-          blk.ts[3] = Clock::now();
-          _eq.push_back(EBatch{fe, std::move(syms), watch, false, blk.ts, holes > 0});
-          if (holes > 0) holes--;
         }
+        if (!fe->push_gpu_parts(parts.data(), n, _on_cells))
+          for (size_t i = 0; i < n; i++) fe->push(parts[i].a, parts[i].pairs, _on_cells, parts[i].b);
+        {
+          const hdz::Status st = fe->status();
+          _fe_locked = st.locked, _fe_reading = st.ant_snr_db[0];
+        }
+        {
+          const hdz::Osd &o = fe->osd();
+          std::lock_guard<std::mutex> l(_m);
+          if (blk.watch == _watch_id && (o.serial != _osd.serial || o.packets != _osd.packets)) {
+            if (o.serial != _osd.serial) _osd_gen++;
+            _osd = o;
+          }
+        }
+        busy += std::chrono::duration<double>(Clock::now() - ta).count();
+        std::lock_guard<std::mutex> l(_fqm);
+        recycle(blk);
+        for (FBlock &f : more)
+          if (f.raw) recycle(f);
+      } else {
+        std::vector<hdz::EqIn> syms;
+        {
+          std::lock_guard<std::mutex> l(_eqm);
+          if (!_epool.empty()) {
+            syms = std::move(_epool.back());
+            _epool.pop_back();
+          }
+        }
+        syms.clear();
+        fe->push_sync(blk.y.data(), blk.y.size(), syms, blk.y_b.empty() ? nullptr : blk.y_b.data());
+        if (blk.hole) holes = 2;  // this block's batch and the next: the zeros' symbols may come out with either
+        {  // for Best's selector on the DSP thread: is the antenna in use weak?
+          const hdz::Status st = fe->status();
+          _fe_locked = st.locked, _fe_reading = st.ant_snr_db[0];
+        }
+        busy += std::chrono::duration<double>(Clock::now() - ta).count();
+        {
+          std::lock_guard<std::mutex> l(_eqm);
+          if (syms.empty()) {
+            _epool.push_back(std::move(syms));
+          } else {
+            if (_eq.size() >= kEqQueue) {  // the equalizer is behind: drop the oldest batch, never wait
+              _epool.push_back(std::move(_eq.front().syms));
+              _eq.pop_front();
+              _edropped++;
+              _eq.front().gap = true;  // the batch after the drop
+            }
+            blk.ts[3] = Clock::now();
+            _eq.push_back(EBatch{fe, std::move(syms), watch, false, blk.ts, holes > 0});
+            if (holes > 0) holes--;
+          }
+        }
+        _eqcv.notify_one();
+        std::lock_guard<std::mutex> l(_fqm);
+        recycle(blk);
       }
-      _eqcv.notify_one();
-      std::lock_guard<std::mutex> l(_fqm);
-      recycle(blk);
     }
     const int64_t t = now_ms();
     if (t - t_pin >= 100) {  // Android resets the affinity as often as every second (vivo X200 Pro): check often
@@ -640,6 +846,10 @@ void Radio::decode_hdz_loop() {
   hdz::Hide hide{};  // the rows in hand's (set with `mode`)
   const hdz::Hide *use_hide = &hide;  // the rows in hand's: &hide, or nullptr with hiding off
   bool hiding = true;                 // the last frame was decoded with the Hide
+  std::vector<uint32_t> coded;  // set_coded: the rows in hand
+  bool was_coded = false;
+  hdz::cuda::BlockDecoder gpu_dec;
+  const bool use_gpu_dec = hdz::cuda::available(hdz::cuda::kStageBlocks) && gpu_dec.init();
   const auto rows = [&](const std::vector<uint8_t> &cells) {
     for (int r; (r = next_row.fetch_add(1)) < end_row;)
       hdz::decode_rows(*mode, cells.data(), cells.size(), out, r, r + 1, nullptr, use_hide);
@@ -687,36 +897,77 @@ void Radio::decode_hdz_loop() {
       // Renderers may copy the whole buffer on a resize, even for the first strip.
       // (and a VTX that changed mode: the picture before is of another size)
       const bool first = watch != rendered_watch || mode != rendered_mode;
-      if (first) std::fill(rgbx.begin(), rgbx.end(), 0), hidden.clear();  // (nothing before to keep)
+      if (first) {
+        std::fill(rgbx.begin(), rgbx.end(), 0), hidden.clear();  // (nothing before to keep)
+        if (use_gpu_dec) {
+          if (uint8_t *pin = gpu_dec.pinned_frame_buffer()) std::memset(pin, 0, size_t(mode->w) * mode->h * 4);
+          gpu_dec.clear_hide();
+        }
+      }
       if (watch != rendered_watch) grade.reset(), _picture_poor = false, dropped_at_last = 0;
       out = rgbx.data() + size_t(row0) * 8 * mode->w * 4;
       if (const bool h = _hide_blocks; h != hiding) {
-        if (h) hidden.clear();  // its memory is of a picture long gone (blocks.h HideState::clear)
+        if (h) {
+          hidden.clear();  // its memory is of a picture long gone (blocks.h HideState::clear)
+          if (use_gpu_dec) gpu_dec.clear_hide();
+        }
         hiding = h;
       }
-      hide = hidden.from(*mode, row0);
-      use_hide = hiding ? &hide : nullptr;
-      next_row = 0, end_row = row1 - row0;
-      if (row1 - row0 > kHdzStripRows) {  // (a strip of that size is a ninth of the work: not worth waking the helper for)
-        {
-          std::lock_guard<std::mutex> l(hm);
-          job = &cells;
-        }
-        hcv.notify_all();
+      // (the Hide's memory is the GPU's for pixels, the CPU's for coded pictures: neither knows what the other showed)
+      const bool as_coded = _coded;
+      if (as_coded != was_coded) {
+        hidden.clear();
+        if (use_gpu_dec) gpu_dec.clear_hide();
+        was_coded = as_coded;
       }
-      rows(cells);
-      {
-        std::unique_lock<std::mutex> l(hm);
-        job = nullptr;  // if the helper never woke, this thread did every row
-        hcv.wait(l, [&] { return !helping; });
+      if (as_coded) {
+        hide = hidden.from(*mode, row0);
+        coded.resize(size_t(hdz::MAX_ROWS) * hdz::kMaxUnits * hdz::kBlockWords);
+        hdz::block_rows(*mode, cells.data(), cells.size(), coded.data(), 0, row1 - row0, hiding ? &hide : nullptr);
+      }
+      const uint8_t *frame_ptr = as_coded ? nullptr : rgbx.data();
+      float frame_damaged = -1.f;
+      bool decoded_gpu = false;
+      if (use_gpu_dec && !as_coded) {
+        const bool want_dmg = hiding && row1 == mode->rows;
+        if (const uint8_t *px = gpu_dec.decode_rows_pinned(*mode, cells.data(), cells.size(), 0, row1 - row0, hiding,
+                                                           row0, hdz::kHideLimit, hdz::kHideColour,
+                                                           want_dmg ? &frame_damaged : nullptr)) {
+          frame_ptr = px;
+          decoded_gpu = true;
+        }
+      }
+      if (!decoded_gpu && !as_coded) {
+        hide = hidden.from(*mode, row0);
+        use_hide = hiding ? &hide : nullptr;
+        next_row = 0, end_row = row1 - row0;
+        if (row1 - row0 > kHdzStripRows) {  // (a strip of that size is a ninth of the work: not worth waking the helper for)
+          {
+            std::lock_guard<std::mutex> l(hm);
+            job = &cells;
+          }
+          hcv.notify_all();
+        }
+        rows(cells);
+        {
+          std::unique_lock<std::mutex> l(hm);
+          job = nullptr;  // if the helper never woke, this thread did every row
+          hcv.wait(l, [&] { return !helping; });
+        }
       }
       if (watch != _watch_id || _live != static_cast<int>(Kind::Hdz)) continue;
       rendered_watch = watch, rendered_mode = mode;
-      _frames(Frame{rgbx.data(), mode->w, mode->h, nullptr, 8 * row0, std::min(8 * row1, mode->h)});
+      Frame shown{frame_ptr, mode->w, mode->h, nullptr, 8 * row0, std::min(8 * row1, mode->h)};
+      if (as_coded) {
+        shown.blocks = coded.data(), shown.units = mode->units;
+        shown.luma_cells = mode->unit.luma, shown.chroma_cells = mode->unit.chroma;
+      }
+      _frames(shown);
       if (row1 == mode->rows) {  // a frame is done: with its last strip
         _decoded++;
         _last_frame_ms = now_ms();
-        grade.add(hidden.damaged_share(*mode), 1, _last_frame_ms), _picture_poor = grade.poor();
+        const float dmg = decoded_gpu ? (hiding ? frame_damaged : 0.f) : hidden.damaged_share(*mode);
+        grade.add(dmg, 1, _last_frame_ms), _picture_poor = grade.poor();
       }
       const auto tb = Clock::now();
       for (int i = 0; i < 4; i++) lat_sum[i] += ms_between(ts[i], ts[i + 1]);

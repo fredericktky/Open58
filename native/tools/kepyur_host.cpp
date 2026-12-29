@@ -30,11 +30,12 @@
 
 #include "adapters_usb.h"
 #include "cores.h"
-#if KP_MT7921
-#include "mt7921_split.h"
-#endif
+#include "cuda_runtime.h"
 #include "log.h"
 #include "radio.h"
+#if KP_MT7921
+#include "mt7921_split.h"  // after radio.h: it brings in windows.h, whose NEAR and FAR break the decoder's headers
+#endif
 #include "spectrum.h"
 #include "ws_server.h"
 
@@ -191,12 +192,19 @@ constexpr const char *kBuildArch = "SSE2";
 constexpr size_t kWsHeadroom = kp::ws::Connection::kFrameHeadroom;
 constexpr size_t kKpfrHeader = 16;
 constexpr size_t kKpstHeader = 20;
+//   KPHZ (HDZero still coded, whole or a strip; only to a page that said "pixels 0"): 24-byte header + 48 bytes a unit of
+//   16 x 8 pixels (hdz::block_rows), which the page's GPU draws (web/app/src/lib/hdzBlocks.js). A tenth of the pixels.
+//     [0..19] as KPST, magic 0x5A48504B ('K','P','H','Z')
+//     [20]    uint8  a luma block's cells, [21] a chroma block's
+//     [22..23] uint16 units a row
+constexpr size_t kKphzHeader = 24;
 
 struct FramePacket {
   std::vector<uint8_t> bytes;
   size_t frame_offset = 0;
   size_t frame_len = 0;
   int width = 0, height = 0;
+  bool coded = false;  // KPHZ
 };
 
 // Per-viewer latest-value mailbox. AdapterWsSession only drops pointers/strings under `m` and notifies `cv`,
@@ -224,6 +232,7 @@ struct SessionHub {
   bool closed = false;
   std::vector<std::shared_ptr<ViewerSink>> viewers;
   std::atomic<int> viewer_count{0};
+  std::atomic<int> pixel_viewers{0};  // viewers that cannot draw KPHZ (or have not said): pixels for all while there is one
   std::shared_ptr<const FramePacket> last_frame;
   std::string last_status;
   std::string last_osd;
@@ -477,6 +486,10 @@ private:
 
     const size_t rowb = static_cast<size_t>(f.width) * 4;
 
+    if (f.blocks) {
+      on_coded(f, y0, y1);
+      return;
+    }
     if (_low_latency.load(std::memory_order_relaxed)) {
       if (!_staging || _staging.use_count() > 1) _staging = std::make_shared<FramePacket>();
       const size_t strip_bytes = rowb * static_cast<size_t>(y1 - y0);
@@ -501,25 +514,11 @@ private:
       const size_t ws_off = kp::ws::Connection::write_binary_header(_staging->bytes.data(), payload_len);
       _staging->frame_offset = ws_off;
       _staging->frame_len = (kWsHeadroom - ws_off) + payload_len;
+      _staging->coded = false;
       _staging->width = f.width;
       _staging->height = f.height;
 
-      std::shared_ptr<const FramePacket> ready = _staging;
-      {
-        std::lock_guard<std::mutex> l(_fm);
-        if (_pending) _skipped++;
-        if (_recycle && _recycle.use_count() == 1) {
-          _staging = std::move(_recycle);
-        } else {
-          _staging.reset();
-        }
-        _pending = ready;
-      }
-      _fcv.notify_one();
-
-      if (_hub->viewer_count.load(std::memory_order_relaxed) > 0) {
-        _hub->publish_frame(ready);
-      }
+      publish_staging();
       return;
     }
 
@@ -545,9 +544,15 @@ private:
     const size_t ws_off = kp::ws::Connection::write_binary_header(_staging->bytes.data(), payload_len);
     _staging->frame_offset = ws_off;
     _staging->frame_len = (kWsHeadroom - ws_off) + payload_len;
+    _staging->coded = false;
     _staging->width = f.width;
     _staging->height = f.height;
 
+    publish_staging();
+  }
+
+  // The finished packet in _staging to the page (the latest only) and to every viewer.
+  void publish_staging() {
     std::shared_ptr<const FramePacket> ready = _staging;
     {
       std::lock_guard<std::mutex> l(_fm);
@@ -565,6 +570,28 @@ private:
     if (_hub->viewer_count.load(std::memory_order_relaxed) > 0) {
       _hub->publish_frame(ready);
     }
+  }
+
+  // A coded picture (KPHZ): each strip on its own with low latency, else the whole of it (Radio gives it whole then).
+  void on_coded(const kp::Frame &f, int y0, int y1) {
+    if (!_staging || _staging.use_count() > 1) _staging = std::make_shared<FramePacket>();
+    const size_t bytes = static_cast<size_t>((y1 - y0 + 7) / 8) * f.units * hdz::kBlockWords * 4;
+    const size_t payload_len = kKphzHeader + bytes, total = kWsHeadroom + payload_len;
+    if (_staging->bytes.size() < total) _staging->bytes.resize(total);
+    uint8_t *h = _staging->bytes.data() + kWsHeadroom;
+    std::memcpy(h, "KPHZ", 4);
+    const uint16_t v[4] = {uint16_t(f.width), uint16_t(f.height), uint16_t(y0), uint16_t(y1)};
+    std::memcpy(h + 4, v, 8);
+    const int64_t ts = epoch_ms();
+    std::memcpy(h + 12, &ts, 8);
+    h[20] = uint8_t(f.luma_cells), h[21] = uint8_t(f.chroma_cells);
+    const uint16_t units = uint16_t(f.units);
+    std::memcpy(h + 22, &units, 2);
+    std::memcpy(h + kKphzHeader, f.blocks, bytes);
+    _staging->frame_offset = kp::ws::Connection::write_binary_header(_staging->bytes.data(), payload_len);
+    _staging->frame_len = (kWsHeadroom - _staging->frame_offset) + payload_len;
+    _staging->width = f.width, _staging->height = f.height, _staging->coded = true;
+    publish_staging();
   }
 
   void frame_loop() {
@@ -601,6 +628,7 @@ private:
     while (!_stop && !g_stop) {
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
       if (_stop || g_stop) break;
+      if (_radio) _radio->set_coded(_coded_ok && _hub->pixel_viewers.load(std::memory_order_relaxed) == 0);
       if (_radio) {
         const uint32_t sseq = _radio->spectrum_data(sf);
         if (sseq != 0 && sseq != last_spec) {
@@ -756,6 +784,11 @@ private:
         if (!args(fps)) return;
         _radio->set_max_fps(fps);
         reply(op, true, std::to_string(fps));
+      } else if (op == "pixels") {  // HDZero: 1 pixels (as from the start), 0 coded pictures (KPHZ), which this page draws
+        int on = 1;
+        if (!args(on)) return;
+        _coded_ok = on == 0;
+        reply(op, true, std::to_string(on));
       } else if (op == "comb") {
         int on = 0;
         if (!args(on)) return;
@@ -807,6 +840,7 @@ private:
   std::unique_ptr<kp::Radio> _radio;
   std::atomic<bool> _stop{false};
   std::atomic<bool> _low_latency{false};
+  std::atomic<bool> _coded_ok{false};  // the page said "pixels 0": it draws KPHZ
 
   std::mutex _cm;
   std::condition_variable _ccv;
@@ -837,6 +871,7 @@ public:
     bool is_bin = false;
     while (!_stop && !g_stop && _conn.recv_message(msg, &is_bin)) {
       if (is_bin) continue;
+      if (msg == "pixels 0" || msg == "pixels 1") _coded_ok = msg.back() == '0';
       if (msg == "ack" || msg.rfind("ack ", 0) == 0) {
         std::lock_guard<std::mutex> l(_sink->m);
         _sink->ack_ready = true;
@@ -873,6 +908,8 @@ private:
         _sink->detached = false;
         _sink->ack_ready = true;
       }
+      bool counted = !_coded_ok;  // (said "pixels 0" already: it can draw KPHZ)
+      if (counted) hub->pixel_viewers++;
       hub->attach(_sink);
       _sent_waiting = false;
 
@@ -881,6 +918,7 @@ private:
           ",\"bus\":" + std::to_string(hub->bus) + ",\"port\":" + jstr(hub->port) + "}";
       if (!_conn.send_text(attached_msg)) {
         hub->detach(_sink);
+        if (counted) hub->pixel_viewers--;
         _stop = true;
         break;
       }
@@ -904,6 +942,12 @@ private:
             _sink->ack_ready = false;
           }
         }
+        if (counted && _coded_ok) hub->pixel_viewers--, counted = false;
+        if (pkt && pkt->coded && !_coded_ok) {  // (from before it came: the next one is in pixels)
+          pkt.reset();
+          std::lock_guard<std::mutex> l(_sink->m);
+          _sink->ack_ready = true;
+        }
         if (has_st && !_conn.send_text(st)) { _stop = true; break; }
         if (has_osd && !_conn.send_text(osd)) { _stop = true; break; }
         if (pkt && !_conn.send_preframed_binary(pkt->bytes.data(), pkt->frame_offset, pkt->frame_len)) {
@@ -914,6 +958,7 @@ private:
       }
 
       hub->detach(_sink);
+      if (counted) hub->pixel_viewers--;
     }
   }
 
@@ -924,6 +969,7 @@ private:
   std::shared_ptr<ViewerSink> _sink;
   std::atomic<bool> _stop{false};
   bool _sent_waiting = false;
+  std::atomic<bool> _coded_ok{false};  // it said "pixels 0": it draws KPHZ
 };
 
 bool is_allowed_ws_origin(const std::string &origin, int bound_port) {
@@ -980,9 +1026,12 @@ void handle_client(kp::ws::Socket s, fs::path site_root, int bound_port, bool pr
   }
 
   if (req.path == "/api/info") {
-    kp::ws::send_http_text(s, 200, "OK", "application/json",
-                           std::string("{\"host\":\"open58-host\",\"version\":1,\"max_feeds\":9,\"obs\":true,\"arch\":\"") +
-                               kBuildArch + "\"}");
+    const auto ci = hdz::cuda::info();
+    std::string body = std::string("{\"host\":\"open58-host\",\"version\":1,\"max_feeds\":9,\"obs\":true,\"arch\":\"") +
+                       kBuildArch + "\",\"gpu\":";
+    body += ci.available ? jstr(ci.device_name) : "null";
+    body += "}";
+    kp::ws::send_http_text(s, 200, "OK", "application/json", body);
     kp::ws::close_socket(s);
     return;
   }
@@ -1044,9 +1093,10 @@ int main(int argc, char **argv) {
     else if (k == "--site" && i + 1 < argc) { site_root = fs::path(argv[++i]); site_explicit = true; }
     else if (k == "--open") open_browser = true;
     else if (k == "--no-open") open_browser = false;
+    else if (k == "--no-cuda") hdz::cuda::set_enabled(false);
     else if (k == "-v") kp::set_log_debug(true);
     else {
-      std::fprintf(stderr, "usage: open58-host [--port 8080] [--site DIR] [--open] [--no-open] [-v]\n");
+      std::fprintf(stderr, "usage: open58-host [--port 8080] [--site DIR] [--open] [--no-open] [--no-cuda] [-v]\n");
       return 2;
     }
   }
@@ -1111,7 +1161,12 @@ int main(int argc, char **argv) {
   const bool has_disk = fs::exists(site_root / "index.html", ec);
   const bool has_embedded = kp::embedded_asset_count() > 0;
   const bool prefer_disk = site_explicit || (!has_embedded && has_disk);
-  std::fprintf(stdout, "open58-host (%s) listening on %s\n", kBuildArch, url.c_str());
+  const auto ci = hdz::cuda::info();
+  if (ci.available) {
+    std::fprintf(stdout, "open58-host (%s, CUDA: %s) listening on %s\n", kBuildArch, ci.device_name.c_str(), url.c_str());
+  } else {
+    std::fprintf(stdout, "open58-host (%s) listening on %s\n", kBuildArch, url.c_str());
+  }
   if (prefer_disk && has_disk) {
     std::fprintf(stdout, "serving site from disk: %s\n", site_root.string().c_str());
   } else if (has_embedded) {

@@ -50,6 +50,19 @@ describe('parseKpFrame', () => {
     expect(parseKpFrame(makeStrip(8, 16, 12, 16, 45)).isFrameEnd).toBe(true);
   });
 
+  it('parses a coded HDZero strip, and rejects a short one', () => {
+    const make = (bytes) => {
+      const dv = new DataView(new ArrayBuffer(24 + bytes));
+      [0x4b, 0x50, 0x48, 0x5a].forEach((b, i) => dv.setUint8(i, b));
+      dv.setUint16(4, 32, true); dv.setUint16(6, 24, true); dv.setUint16(8, 8, true); dv.setUint16(10, 24, true);
+      dv.setBigInt64(12, 7n, true);
+      dv.setUint8(20, 22); dv.setUint8(21, 9); dv.setUint16(22, 2, true);
+      return dv.buffer;
+    };
+    expect(parseKpFrame(make(2 * 2 * 48))).toEqual({ kind: 'coded', w: 32, h: 24, y0: 8, y1: 24, offset: 24, ts: 7, isFrameEnd: true, units: 2 });
+    expect(parseKpFrame(make(2 * 2 * 48 - 1))).toBeNull();
+  });
+
   it('rejects truncated or out-of-bounds strip packets', () => {
     const buf = new ArrayBuffer(20 + 16); // only 4 pixels
     const dv = new DataView(buf);

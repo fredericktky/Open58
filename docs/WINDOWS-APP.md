@@ -14,7 +14,7 @@ The short guide is in the [README](../README.md#windows-app). This page has the 
 | 2 adapters | Each screen uses its better antenna, about half the work of combining |
 | 3 or more adapters | Each screen uses one antenna, the least work for the PC |
 | The PC has fewer than 8 logical processors | Antennas go one step lighter than above |
-| 3 or more screens | HDZero shows 30 fps instead of 60 or 90 |
+| 3 or more screens | HDZero shows 30 fps instead of 60 or 90, except with an NVIDIA graphics card |
 | You open one screen alone (double-click) | That screen goes back to its full frame rate |
 | An RTL8812BU adapter (such as the T4U) is on a USB hub, or shares a USB controller with another adapter | Packed mode turns on for its HDZero |
 | An adapter has no channel yet | It waits at half the data rate, to leave USB free for the others |
