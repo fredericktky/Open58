@@ -7,7 +7,7 @@ Jump to: [Windows](#windows-app) · [Android](#android-phone) · [Quest](#meta-q
 [Adapters](#supported-wi-fi-adapters) · [It doesn't work](#it-doesnt-work)
 
 - Finds analog (NTSC, PAL) and HDZero in one scan, and shows the pilot's OSD.
-- On Windows, several pilots side by side, with [OBS](#use-it) output.
+- On Windows, several pilots side by side, with [OBS](#use-it) output. An NVIDIA card [takes the HDZero work off the processor](#nvidia-graphics-cards).
 - Uses the adapter's two antennas for a steadier picture.
 
 ## Clear HDZero video with the MT7921AU
@@ -19,7 +19,8 @@ Jump to: [Windows](#windows-app) · [Android](#android-phone) · [Quest](#meta-q
 *One HDZero VTX on R5, received by both adapters at the same time.*
 
 The RTL8812BU cannot tune exactly to most HDZero channels, which leaves small boxes in the picture. The MT7921AU can. It
-needs the Windows app. Got an RTL8812BU? Use one of the [clean channels](#it-doesnt-work).
+needs the Windows app. Got an RTL8812BU? Use one of the [clean channels](#it-doesnt-work). The Windows app now also repairs most
+of these boxes itself, with fpvDROID's newer HDZero decoder; the pictures above are from before that.
 
 ## Supported Wi-Fi adapters
 
@@ -106,6 +107,24 @@ HDZero. For any other frequency, type it in MHz and press **Go**.
 
 Every setting, how many adapters a PC can take, and building it yourself: [Windows app details](docs/WINDOWS-APP.md).
 
+### NVIDIA graphics cards
+
+**Got an NVIDIA card? Open58 uses it by itself for HDZero.** There is nothing to install or turn on: a **CUDA** badge at the top
+of the app says it is in use. Without one, HDZero still works, on the processor.
+
+| HDZero at 90 fps | On the processor | With an NVIDIA card |
+|---|---|---|
+| Decoding one screen | about half a core | about a seventh of a core |
+| Three screens or more, on Automatic | 30 fps | Full frame rate |
+
+- **Tested on one card,** an RTX 3050 Laptop: four live screens from three adapters at 88 to 90 fps. Any card from the GeForce
+  GTX 900 series on should work.
+- **Six screens** ran at 84 to 87 fps with simulated adapters. Six real ones have not been tried.
+- Analog video is still decoded on the processor.
+- To turn it off, start `open58-host.exe --no-cuda`.
+
+How it works and all measurements: [performance](docs/WINDOWS-PERFORMANCE.md#gpu-acceleration-nvidia-cuda).
+
 ## Android phone
 
 Android 10 or newer, 64-bit, with a USB-C OTG adapter.
@@ -139,7 +158,7 @@ user access to it (a udev rule). The MT7921AU does not work here, and on Windows
 | No adapter found | Do the Zadig step for this adapter, then **Settings → Look again** |
 | "In use" or "permission denied" | Close other Open58 windows. Then check the driver in Zadig |
 | Picture stutters or freezes | Use a USB 3 port, keep a laptop on its charger, and [turn off USB power saving](docs/WINDOWS-USB-POWER.md) |
-| The PC is too slow | Use `Open58-Web-AVX2.bat`, or **Settings → Easy on the PC** |
+| The PC is too slow | Use `Open58-Web-AVX2.bat`, or **Settings → Easy on the PC**. For HDZero, an [NVIDIA card](#nvidia-graphics-cards) helps a lot |
 | Small boxes on HDZero (RTL8812BU) | Put the VTX on R2, R7, E1, F1, F2, F4 or L5, or use an MT7921AU ([why](docs/HDZERO-OFF-GRID-CHANNELS.md)) |
 | Quest: picture freezes 2.5 s every few minutes | Try another USB-C adapter, or a shorter cable |
 
@@ -154,7 +173,9 @@ user access to it (a udev rule). The MT7921AU does not work here, and on Windows
 Open58 is a fork of **[Kepyur](https://github.com/gilankpam/kepyur)** by gilankpam. It also stands on:
 
 - **[fpvDROID](https://github.com/Auburn/fpvDROID)** by Auburn: much of the receiver, including the analog Auto gain
-  ([#95](https://github.com/Auburn/fpvDROID/pull/95)), weak-signal work and the HDZero decoder.
+  ([#95](https://github.com/Auburn/fpvDROID/pull/95)), weak-signal work and both HDZero decoders. The newer one, which repairs
+  broken blocks, is what the Windows app uses ([our changes](native/dsp/hdz2/README.open58.md)). One of its rules is by
+  [apoorv1in](https://github.com/apoorv1in/fpvDROID).
 - **[Play RX](https://github.com/scerstt/PlayRX)**: fpvDROID's picture processing came from it.
 - **[wifi-sdr](https://github.com/snokvist/wifi-sdr)** and **[devourer](https://github.com/OpenIPC/devourer)**: they turn the
   RTL8812BU into a radio receiver.
