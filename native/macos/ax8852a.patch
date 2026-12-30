@@ -1,0 +1,165 @@
+--- a/ax8852a.h
++++ b/ax8852a.h
+@@ -1,4 +1,5 @@
+ // SPDX-License-Identifier: GPL-2.0-only
++// macOS port, 2026-12-26. HDZero gain thresholds and applied attenuation reporting.
+ // RTL8852AU (Wi-Fi 6: the TP-Link Archer TX20U Plus) as a receiver, on USB 3 and the 5 GHz band. devourer does not
+ // know the chip: the bring-up is Linux rtw89's, kept as a list of register operations (ax8852a_tables.h), and in
+ // place of a firmware the chip's CPU runs a small program (tools/ax8852a/strm.S) that sends what the baseband's logic
+@@ -39,10 +40,10 @@
+ // away wants 32 dB less than the upper one. FM has one size and only must not be clipped (at 2047), so this goes down a
+ // step of the chip's amplifier (7 to 9 dB) when 20 ms are too large on the whole, and up one after a fifth of a second
+ // with room: the noise is 12 counts at every gain but the highest two, so what is small is also noisy.
+-// ponytail: FM's limits for HDZero as well; lower ones (OFDM has peaks) when one is flown a metre away.
++// Leave headroom for HDZero OFDM peaks. The limits use the louder path's complex RMS.
+ class Agc {
+ public:
+-  static constexpr float kLoud = 1400, kQuiet = 350; // counts rms
++  static constexpr float kLoud = 800, kQuiet = 200; // counts rms
+   static constexpr int kStep = 8, kMost = 48;
+   int down() const { return _down; } // dB
+   bool bank(float power, std::chrono::steady_clock::time_point now); // true: down() has changed
+@@ -80,7 +81,7 @@
+   void play(const ax::Op *o, size_t n);
+   void bring_up();
+   void tune(int ch, bool wide);
+-  void gain(int down); // dB under its highest
++  int gain(int down); // programmed attenuation relative to maximum gain, in nominal dB
+ 
+   libusb_context *_ctx = nullptr;
+   libusb_device_handle *_h = nullptr;
+--- a/ax8852a.cpp
++++ b/ax8852a.cpp
+@@ -1,4 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0-only
++// macOS port, 2026-12-26: explicit interface release, bounded malformed-data
++// handling, best-effort stop on exceptions, sample clock verification and raw HDZero RF statistics.
+ #include "ax8852a.h"
+ 
+ #include <algorithm>
+@@ -30,6 +32,33 @@
+ constexpr int kPacket = 17 * 1024;          // a transfer's size: room for the empty packet that ends a chunk
+ 
+ constexpr uint32_t rf(int path, uint32_t reg) { return 0x1c000 + 0x1000 * path + 4 * reg; }
++
++// Sample both paths before OwnNoise changes the ADC values. The odd stride covers every clock phase.
++// A pair is at a rail when either component reaches -2048 or +2047. Report the latest gain setting
++// and the number of changes so that gain hunting is visible alongside each two-second average.
++struct RfStats {
++  clk::time_point since = clk::now();
++  uint64_t count = 0, power[2] = {}, rails[2] = {};
++  unsigned changes = 0;
++
++  void sample(const uint64_t *words, size_t n, clk::time_point now, int attenuation) {
++    for (size_t j = 17; j < n; j += 127) {
++      uint64_t word = words[j];
++      for (int p = 0; p < 2; ++p, word >>= 24) {
++        const int i = int((word & 4095) ^ 2048) - 2048;
++        const int q = int(((word >> 12) & 4095) ^ 2048) - 2048;
++        power[p] += i * i + q * q;
++        rails[p] += i == -2048 || i == 2047 || q == -2048 || q == 2047;
++      }
++      ++count;
++    }
++    if (now - since < std::chrono::seconds(2) || !count) return;
++    std::fprintf(stderr, "RF attenuation %d dB RMS A/B %.0f/%.0f rails %.3f/%.3f %% gain changes %u\n",
++                 attenuation, std::sqrt(double(power[0]) / count), std::sqrt(double(power[1]) / count),
++                 100.0 * rails[0] / count, 100.0 * rails[1] / count, changes);
++    *this = RfStats{now};
++  }
++};
+ } // namespace
+ 
+ void OwnNoise::take_off(uint64_t *w, size_t n) {
+@@ -97,6 +126,7 @@
+ }
+ 
+ Ax8852a::~Ax8852a() {
++  libusb_release_interface(_h, 0);
+   libusb_close(_h);
+   libusb_exit(_ctx);
+ }
+@@ -226,13 +256,14 @@
+ }
+ 
+ // The first stage's steps (3 bits) and the last one's (5 bits).
+-void Ax8852a::gain(int down) {
++int Ax8852a::gain(int down) {
+   down = std::clamp(down, 0, 55);
+   const int lna = 6 - down / 8, last = 31 - down % 8; // steps of some 8 dB and of 1 dB
+   for (int p : {0, 1}) {
+     m32(rf(p, 5), 1, 0); // by hand
+     m32(rf(p, 0), 0xfffff, 0x34401 | lna << 11 | last << 5);
+   }
++  return down;
+ }
+ 
+ StreamStats Ax8852a::run(int ch, const StreamCfg &c,
+@@ -246,9 +277,11 @@
+   if (ch != _ch || wide != _wide)
+     tune(ch, wide);
+   m32(0x12090, 7u << 26, static_cast<uint32_t>(c.la.rate_sel) << 26);
++  if (((r32(0x12090) >> 26) & 7) != 1)
++    throw std::runtime_error("40 MS/s clock configuration failed");
+   int igi = c.la.igi;
+   Agc agc;
+-  gain(igi - kTopIgi);
++  int attenuation = gain(igi - kTopIgi);
+ 
+   InOrderReader rd(_h, _ctx, c.depth, kPacket);
+   InOrderReader::Done d;
+@@ -256,12 +289,17 @@
+   ss.depth = static_cast<unsigned>(rd.depth());
+   std::vector<uint64_t> bank(Stream8822b::kBankSamples);
+   OwnNoise own;
++  RfStats rfStats;
+   size_t have = 0;   // bytes of the bank
+   uint32_t next = 0; // the number of the chunk to come
+   bool began = false;
+   BankInfo bi;
++  auto lastBank = clk::now();
++  try {
+   w32(mem(kRun), 1);
+   for (bool go = true; go && !(stop && *stop); rd.release()) {
++    if (clk::now() - lastBank > std::chrono::seconds(2))
++      throw std::runtime_error("no complete sample bank");
+     if (!rd.next(d, c.pkt_timeout_ms))
+       throw std::runtime_error("no samples from the adapter");
+     if (d.status != LIBUSB_TRANSFER_COMPLETED)
+@@ -270,6 +308,8 @@
+     if (d.len == static_cast<int>(kChunk))
+       std::memcpy(head, d.data, sizeof head);
+     if (head[0] != kHead) {
++      if (!ss.strays) std::fprintf(stderr,"Unexpected block of %d bytes, header %08x\n",d.len,head[0]);
++      if (began) { have=0; own.start(); }
+       ss.strays++;
+       continue;
+     }
+@@ -289,11 +329,15 @@
+     if ((have += kChunk) < Stream8822b::kBankBytes)
+       continue;
+     have = 0;
++    lastBank = clk::now();
++    rfStats.sample(bank.data(), bank.size(), lastBank, attenuation);
+     own.take_off(bank.data(), bank.size());
+     bi.igi = igi;
+     if (c.live_igi && (agc.bank(own.power(), clk::now()) | (*c.live_igi != igi))) {
+       igi = *c.live_igi;
+-      gain(std::max(igi - kTopIgi, agc.down()));
++      const int applied = gain(std::max(igi - kTopIgi, agc.down()));
++      rfStats.changes += applied != attenuation;
++      attenuation = applied;
+       own.start();
+     }
+     go = on_bank(reinterpret_cast<const uint8_t *>(bank.data()), bi);
+@@ -302,6 +346,10 @@
+   }
+   // until the program has every chunk back: nothing of this run is left on the chip for the next one
+   w32(mem(kRun), 0);
++  } catch (...) {
++    try { w32(mem(kRun), 0); } catch (...) {}
++    throw;
++  }
+   for (const auto end = clk::now() + std::chrono::milliseconds(200); r32(mem(kHeld)) != 16;) {
+     if (clk::now() > end)
+       throw std::runtime_error("the adapter's program does not come to rest");
